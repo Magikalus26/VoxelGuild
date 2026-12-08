@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="VoxelGuild" />
+  <meta name="theme-color" content="#1e1510" />
+  <title>VoxelGuild — Vertical Slice 3D</title>
+
+  <link rel="stylesheet" href="./src/styles/ui.css" />
+
+  <!-- Local vendored Three.js ES module (zero-build, instant offline & GitHub Pages support) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 3D WebGL Viewport -->
+  <div id="game-container"></div>
+
+  <!-- Fullscreen Camera Drag Zone (Right-side & open screen multi-touch orbit) -->
+  <div id="camera-touch-zone" aria-label="Zone de rotation caméra"></div>
+
+  <!-- Full-Screen Title Overlay with Immediate "JOUER" Button -->
+  <section id="title-overlay" role="dialog" aria-label="Écran titre VoxelGuild">
+    <div class="title-card">
+      <div class="title-badge">Vertical Slice • Cel-Shading 3D • 60 FPS Mobile</div>
+      <h1 class="title-logo">VOXEL<span>GUILD</span></h1>
+      <p class="title-tagline">
+        Pionnier médiéval-steampunk : mine la carrière à paliers, aspire tes blocs au canon dorsal,
+        charge ta charrette ou ton 4x4 et bâtis ta guilde librement.
+      </p>
+      <div class="title-pills">
+        <span class="title-pill">⛏️ Pioches Bois → Fer → Tech</span>
+        <span class="title-pill">🌀 Aspirateur à Blocs</span>
+        <span class="title-pill">🚙 Charrette & Fourgon 4x4</span>
+        <span class="title-pill">🏠 Construction Libre</span>
+      </div>
+      <div class="title-actions">
+        <button id="btn-continue" class="btn-play-secondary hidden" type="button">CONTINUER LA PARTIE</button>
+        <button id="btn-play" class="btn-play-primary" type="button">JOUER</button>
+      </div>
+      <div class="title-controls-note">
+        📱 iPhone / Tactile : Joystick gauche + Glisser droite pour la caméra • 💻 Clavier : ZQSD/WASD + Souris + Espace
+      </div>
+    </div>
+  </section>
+
+  <!-- Minimalist Mobile & Desktop HUD -->
+  <main id="hud-root" class="hidden">
+    <!-- Top HUD Bar -->
+    <header class="hud-top">
+      <div class="hud-top-left">
+        <div class="resource-bar" aria-label="Ressources">
+          <span class="res-item" title="Bois">🪵 <span id="res-wood">0</span></span>
+          <span class="res-item" title="Pierre (Tier 1)">🪨 <span id="res-stone">0</span></span>
+          <span class="res-item" title="Fer (Tier 2)">⛓️ <span id="res-iron">0</span></span>
+          <span class="res-item crystal" title="Cristal Éther (Tier 3)">💎 <span id="res-crystal">0</span></span>
+          <span id="bag-counter" class="bag-pill">Sac 0/80</span>
+        </div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="vac-gauge-card" title="Réservoir de l'Aspirateur">
+          <span>🌀</span>
+          <div class="vac-tube">
+            <div id="vac-fill-bar" class="vac-fill"></div>
+          </div>
+          <span id="vac-counter" class="vac-text">0/40</span>
+          <button id="btn-empty-vac" class="mini-pill-btn hidden" type="button">Vider</button>
+        </div>
+
+        <button id="btn-time-cycle" class="icon-square-btn" type="button" title="Avancer le cycle jour/nuit">
+          <span id="time-icon">☀️</span>
+        </button>
+        <button id="btn-pause" class="icon-square-btn" type="button" title="Menu Pause & Sauvegarde Drive">
+          ⚙️
+        </button>
+      </div>
+    </header>
+
+    <div id="chunk-badge" class="chunk-badge">25 chunks</div>
+
+    <!-- Objective Guide & Targeted Ore HP Bar -->
+    <div class="hud-center-top">
+      <div id="objective-banner" class="objective-banner">
+        🎯 Récolte 6 Bois &amp; 8 Pierre, puis construis un Atelier / Forge
+      </div>
+      <div id="target-card" class="target-card hidden">
+        <div class="target-head">
+          <span id="target-name">🪨 Pierre</span>
+          <span id="target-tier" class="target-tier">Palier 1</span>
+        </div>
+        <div class="target-hp-bar">
+          <div id="target-hp-fill" class="target-hp-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Left Virtual Joystick -->
+    <div id="joystick-zone" aria-label="Joystick de déplacement">
+      <div id="joystick-base">
+        <div id="joystick-knob"></div>
+      </div>
+    </div>
+
+    <!-- Construction Mode Hologram Drawer -->
+    <section id="build-drawer" class="hidden" aria-label="Menu de construction">
+      <div class="build-drawer-top">
+        <div class="build-controls-group">
+          <button id="btn-build-snap" class="build-ctrl-btn" type="button">🧲 Grille ON</button>
+          <button id="btn-build-rotate" class="build-ctrl-btn" type="button">↻ Pivoter 45°</button>
+          <button id="btn-build-demolish" class="build-ctrl-btn" type="button">🗑️ Retirer</button>
+        </div>
+        <span id="build-status-chip" class="build-status-chip valid">Placement valide</span>
+      </div>
+      <div id="build-items-list" class="build-items-list"></div>
+    </section>
+
+    <!-- Bottom Quick Tool Selection Bar -->
+    <nav class="tool-bar" aria-label="Barre rapide des outils">
+      <button id="tool-pickaxe" class="tool-slot active" type="button">
+        <span class="tool-slot-icon">⛏️</span>
+        <span id="tool-pickaxe-badge" class="tool-slot-label">T1 Bois</span>
+      </button>
+      <button id="tool-vacuum" class="tool-slot" type="button">
+        <span class="tool-slot-icon">🌀</span>
+        <span class="tool-slot-label">Aspirateur</span>
+        <div class="tool-mini-bar"><div id="tool-vacuum-minibar"></div></div>
+      </button>
+      <button id="tool-hammer" class="tool-slot" type="button">
+        <span class="tool-slot-icon">🔨</span>
+        <span class="tool-slot-label">Construire</span>
+      </button>
+    </nav>
+
+    <!-- Right-Thumb Ergonomic Contextual Controls -->
+    <div class="action-cluster">
+      <div class="contextual-row">
+        <button id="btn-headlights" class="ctx-btn hidden" type="button">🔦 Phares</button>
+        <button id="btn-trunk" class="ctx-btn trunk hidden" type="button">📦 Coffre</button>
+        <button id="btn-mount" class="ctx-btn vehicle hidden" type="button">
+          🚙 <span id="btn-mount-label">MONTER</span>
+        </button>
+        <button id="btn-craft" class="ctx-btn" type="button">⚒️ Atelier</button>
+        <button id="btn-build" class="ctx-btn" type="button">🏗️ Bâtir</button>
+      </div>
+
+      <button id="btn-action" data-mode="mine" type="button" aria-label="Action principale">
+        <span id="btn-action-icon">⛏️</span>
+        <span id="btn-action-label">MINER</span>
+      </button>
+    </div>
+  </main>
+
+  <!-- Modal 1: Craft & Atelier -->
+  <div id="craft-modal" class="modal-backdrop hidden" role="dialog" aria-label="Atelier et Craft">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="craft-station-title">Atelier &amp; Recettes</h2>
+        <button class="modal-close" data-close-modal type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="craft-forge-status" class="modal-subtitle warn"></div>
+        <div class="modal-tabs">
+          <button id="tab-craft-tools" class="tab-btn active" type="button">⛏️ Outils &amp; 4x4</button>
+          <button id="tab-craft-buildings" class="tab-btn" type="button">🏠 Bâtiments &amp; Meubles</button>
+        </div>
+        <div id="craft-list" class="recipe-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: 1-Click Vehicle Logistics Transfer -->
+  <div id="transfer-modal" class="modal-backdrop hidden" role="dialog" aria-label="Transfert véhicule">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="transfer-title">Logistique — Véhicule</h2>
+        <button class="modal-close" data-close-modal type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="transfer-summary" class="storage-summary"></div>
+        <div class="transfer-actions-grid">
+          <button id="btn-tx-all-veh" class="tx-btn primary" type="button">⚡ Tout transférer → Coffre Véhicule</button>
+          <button id="btn-tx-vac-veh" class="tx-btn" type="button">🌀 Aspirateur → Véhicule</button>
+          <button id="btn-tx-bag-veh" class="tx-btn" type="button">🎒 Sac → Véhicule</button>
+          <button id="btn-tx-veh-bag" class="tx-btn secondary" type="button">📦 Véhicule → Sac</button>
+          <button id="btn-tx-vac-bag" class="tx-btn secondary" type="button">🌀 Aspirateur → Sac</button>
+        </div>
+        <div id="transfer-breakdown" class="tx-breakdown"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Pause & Google Drive Save Export / Import -->
+  <div id="pause-modal" class="modal-backdrop hidden" role="dialog" aria-label="Menu Pause">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Pause &amp; Sauvegarde</h2>
+        <button class="modal-close" data-close-modal type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="pause-stack">
+          <button id="btn-resume" class="menu-btn gold" type="button">▶ Reprendre la partie</button>
+          <button id="btn-save-local" class="menu-btn" type="button">💾 Sauvegarder maintenant (Local)</button>
+          <button id="btn-export-json" class="menu-btn drive" type="button">☁️ Exporter Sauvegarde (.json)</button>
+          <button id="btn-import-json" class="menu-btn drive" type="button">📂 Importer Sauvegarde (.json)</button>
+          <input id="input-import-json" type="file" accept=".json,application/json" class="hidden" />
+          <div class="drive-hint">
+            💡 <strong>Archivage Google Drive :</strong> exporte ton fichier <code>.json</code> pour le déposer dans ton dossier <em>VoxelGuild</em> sur Google Drive, et importe-le sur n'importe quel iPhone ou navigateur !
+          </div>
+          <button id="btn-toggle-sound" class="menu-btn" type="button">🔊 Son : Activé</button>
+          <button id="btn-advance-time" class="menu-btn" type="button">🌅 Avancer le cycle Jour / Nuit</button>
+          <button id="btn-sandbox-unlock" class="menu-btn" type="button">✨ Mode Bac à Sable (Débloquer 4x4 + Pioche Tech)</button>
+          <button id="btn-reset-game" class="menu-btn danger" type="button">🗑️ Réinitialiser la partie</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Crisp Toast Notifications -->
+  <div id="toast-banner" class="toast-banner" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
