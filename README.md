@@ -81,8 +81,8 @@ VoxelGuild/
 ### 💻 Ordinateur (Clavier & Souris — AZERTY & QWERTY)
 | Action | Touche |
 | :--- | :--- |
-| **Déplacement / Conduite** | `Z Q S D` / `W A S D` ou Flèches directionnelles |
-| **Caméra 3ème personne** | Cliquer-glisser sur l'écran |
+| **Déplacement / Conduite** | `Z Q S D` / `W A S D` ou Flèches directionnelles (accélération/freinage/braquage réaliste sans drift) |
+| **Caméra (TPS / FPS)** | Cliquer-glisser sur l'écran • `V` ou sélecteur **TPS / FPS** dans le menu principal / pause |
 | **Miner / Aspirer (maintenir) / Placer** | `Espace` ou clic gauche |
 | **Outils (Pioche / Aspirateur / Construire)** | `1`, `2`, `3` |
 | **Monter / Descendre du véhicule** | `E` |

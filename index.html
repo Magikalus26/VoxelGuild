@@ -42,18 +42,27 @@
         <span class="title-pill">🚙 Charrette & Fourgon 4x4</span>
         <span class="title-pill">🏠 Construction Libre</span>
       </div>
+      <div class="camera-mode-box" role="group" aria-label="Sélecteur de caméra">
+        <span class="camera-mode-label">🎥 Caméra</span>
+        <div class="camera-switch">
+          <button id="btn-cam-tps-title" class="camera-opt active" data-cam-mode="tps" type="button">TPS (3e pers.)</button>
+          <button id="btn-cam-fps-title" class="camera-opt" data-cam-mode="fps" type="button">FPS (1re pers.)</button>
+        </div>
+      </div>
       <div class="title-actions">
         <button id="btn-continue" class="btn-play-secondary hidden" type="button">CONTINUER LA PARTIE</button>
         <button id="btn-play" class="btn-play-primary" type="button">JOUER</button>
       </div>
       <div class="title-controls-note">
-        📱 iPhone / Tactile : Joystick gauche + Glisser droite pour la caméra • 💻 Clavier : ZQSD/WASD + Souris + Espace
+        📱 iPhone / Tactile : Joystick gauche + Glisser droite pour la caméra • 💻 Clavier : ZQSD/WASD + Souris + Espace + V (TPS/FPS)
       </div>
     </div>
   </section>
 
   <!-- Minimalist Mobile & Desktop HUD -->
   <main id="hud-root" class="hidden">
+    <!-- Subtle First-Person Aim Dot (visible only in FPS on foot) -->
+    <div id="fps-crosshair" class="fps-crosshair hidden" aria-hidden="true"></div>
     <!-- Top HUD Bar -->
     <header class="hud-top">
       <div class="hud-top-left">
@@ -208,6 +217,13 @@
       <div class="modal-body">
         <div class="pause-stack">
           <button id="btn-resume" class="menu-btn gold" type="button">▶ Reprendre la partie</button>
+          <div class="camera-mode-box pause-camera-box" role="group" aria-label="Sélecteur de caméra en jeu">
+            <span class="camera-mode-label">🎥 Caméra</span>
+            <div class="camera-switch">
+              <button id="btn-cam-tps-pause" class="camera-opt active" data-cam-mode="tps" type="button">TPS (3e pers.)</button>
+              <button id="btn-cam-fps-pause" class="camera-opt" data-cam-mode="fps" type="button">FPS (1re pers.)</button>
+            </div>
+          </div>
           <button id="btn-save-local" class="menu-btn" type="button">💾 Sauvegarder maintenant (Local)</button>
           <button id="btn-export-json" class="menu-btn drive" type="button">☁️ Exporter Sauvegarde (.json)</button>
           <button id="btn-import-json" class="menu-btn drive" type="button">📂 Importer Sauvegarde (.json)</button>

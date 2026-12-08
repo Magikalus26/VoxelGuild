@@ -14,7 +14,14 @@ class BaseVehicle {
     this.name = config.name;
     this.capacity = config.capacity;
     this.maxSpeed = config.maxSpeed;
-    this.turnRate = config.turnRate;
+    this.maxReverseSpeed = config.maxReverseSpeed || config.maxSpeed * 0.42;
+    this.acceleration = config.acceleration || 12.0;
+    this.brakeDecel = config.brakeDecel || 22.0;
+    this.longitudinalDrag = config.longitudinalDrag || 2.3;
+    this.lateralGrip = config.lateralGrip || 0.8; // High grip per 60Hz frame (no ice drift)
+    this.maxSteerAngle = config.maxSteerAngle || 0.52;
+    this.maxTurnSpeed = config.maxTurnSpeed || 2.2;
+    this.wheelRadius = config.wheelRadius || 0.52;
     this.collisionRadius = config.collisionRadius;
     this.unlocked = config.unlocked;
 
@@ -22,19 +29,32 @@ class BaseVehicle {
     this.group.name = `Vehicle_${this.id}`;
     this.scene.add(this.group);
 
+    // modelRoot follows terrain slope & heading; chassisBody handles suspension roll/pitch
     this.modelRoot = new THREE.Group();
     this.group.add(this.modelRoot);
 
+    this.chassisBody = new THREE.Group();
+    this.modelRoot.add(this.chassisBody);
+
     this.position = new THREE.Vector3(config.startX, getTerrainHeight(config.startX, config.startZ), config.startZ);
     this.rotationY = config.startRotY || 0;
+
+    // Velocity vector & kinematic driving state
+    this.velocity = new THREE.Vector3();
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
     this.currentSpeed = 0;
     this.steerAngle = 0;
+    this.bodyRoll = 0;
+    this.bodyPitch = 0;
 
     this.cargo = { wood: 0, stone: 0, iron: 0, crystal: 0 };
     this.cargoMeshes = [];
     this.wheels = [];
     this.frontWheelPivots = [];
+    this.steeringWheel = null;
     this.seatOffset = new THREE.Vector3(0, 1.0, 0);
+    this.fpsCameraOffset = new THREE.Vector3(0, 1.9, 0.3);
     this.headlightsOn = true;
     this.hasHeadlights = false;
 
@@ -94,12 +114,21 @@ class BaseVehicle {
   getDriverSeatWorldPos() {
     this.group.updateMatrixWorld(true);
     this._seatWorld.copy(this.seatOffset);
-    this.modelRoot.localToWorld(this._seatWorld);
+    this.chassisBody.localToWorld(this._seatWorld);
     return this._seatWorld;
   }
 
+  /**
+   * Computes world-space eye position and chassis orientation for FPS cockpit camera.
+   */
+  getFpsCameraTransform(outPos, outQuat) {
+    this.group.updateMatrixWorld(true);
+    outPos.copy(this.fpsCameraOffset);
+    this.chassisBody.localToWorld(outPos);
+    this.chassisBody.getWorldQuaternion(outQuat);
+  }
+
   getDismountPosition() {
-    // Place pioneer cleanly on the left side of the vehicle
     const sideX = Math.cos(this.rotationY) * (this.collisionRadius + 1.15);
     const sideZ = -Math.sin(this.rotationY) * (this.collisionRadius + 1.15);
     const x = this.position.x + sideX;
@@ -111,68 +140,159 @@ class BaseVehicle {
     this.headlightsOn = on;
   }
 
-  update(dt, isDriven, moveInput, cameraYaw, chunkManager, resolveExtraCollisions) {
+  /**
+   * Stable high-grip arcade vehicle physics:
+   * - Forward vs lateral velocity decomposition with strong lateral friction (no ice drift)
+   * - Speed-proportional steering (no spinning in place, natural reverse inversion)
+   * - Smooth steering return-to-center lerp
+   * - Progressive acceleration, active braking, longitudinal drag, and subtle body roll/pitch
+   */
+  update(dt, isDriven, moveInput, _cameraYaw, chunkManager, resolveExtraCollisions) {
     if (!this.unlocked) {
+      this.velocity.set(0, 0, 0);
+      this.forwardSpeed = 0;
+      this.lateralSpeed = 0;
+      this.currentSpeed = 0;
       this.group.position.copy(this.position);
       this.group.rotation.set(0, this.rotationY, 0);
       return;
     }
 
+    const safeDt = Math.max(0.001, dt);
+
+    // 1. Decompose world velocity along current vehicle forward and right axes
+    const fwdX = Math.sin(this.rotationY);
+    const fwdZ = Math.cos(this.rotationY);
+    const rightX = -Math.cos(this.rotationY);
+    const rightZ = Math.sin(this.rotationY);
+
+    let forwardVel = this.velocity.x * fwdX + this.velocity.z * fwdZ;
+    let lateralVel = this.velocity.x * rightX + this.velocity.z * rightZ;
+    const prevForwardVel = forwardVel;
+
+    // 2. Parse throttle & steering inputs cleanly (touch joystick or ZQSD/WASD)
+    let throttleInput = 0;
+    let steerInput = 0;
     if (isDriven) {
-      const inputLen = Math.hypot(moveInput.x, moveInput.y);
-      if (inputLen > 0.08) {
-        const clamped = Math.min(1, inputLen);
-        const nx = moveInput.x / inputLen;
-        const ny = moveInput.y / inputLen;
-
-        // Intuitive camera-relative arcade steering for touchscreens & keyboard
-        const sinY = Math.sin(cameraYaw);
-        const cosY = Math.cos(cameraYaw);
-        const desiredX = nx * cosY - ny * sinY;
-        const desiredZ = -nx * sinY - ny * cosY;
-        const targetAngle = Math.atan2(desiredX, desiredZ);
-
-        let diff = targetAngle - this.rotationY;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-
-        // Allow reversing if pulling almost directly opposite while nearly stopped
-        const absDiff = Math.abs(diff);
-        if (absDiff > Math.PI * 0.78 && this.currentSpeed < 2.2) {
-          const revDiff = diff > 0 ? diff - Math.PI : diff + Math.PI;
-          this.rotationY += revDiff * Math.min(1, dt * this.turnRate * 0.7);
-          this.steerAngle = Math.max(-0.45, Math.min(0.45, revDiff * 1.1));
-          const targetSpd = -this.maxSpeed * 0.45 * clamped;
-          this.currentSpeed += (targetSpd - this.currentSpeed) * Math.min(1, dt * 6);
-        } else {
-          const turnFactor = Math.min(1, dt * this.turnRate);
-          this.rotationY += diff * turnFactor;
-          this.steerAngle = Math.max(-0.48, Math.min(0.48, diff * 1.15));
-          const targetSpd = this.maxSpeed * clamped * Math.max(0.35, Math.cos(diff * 0.55));
-          this.currentSpeed += (targetSpd - this.currentSpeed) * Math.min(1, dt * 5.2);
-        }
-      } else {
-        this.currentSpeed *= Math.max(0, 1 - dt * 5.5);
-        this.steerAngle *= Math.max(0, 1 - dt * 8);
+      if (Math.abs(moveInput.y) > 0.06) {
+        // Slight boost on diagonal thumb pushes so turning corners on mobile stays lively
+        throttleInput = Math.sign(moveInput.y) * Math.min(1, Math.abs(moveInput.y) * 1.18);
       }
-    } else {
-      this.currentSpeed *= Math.max(0, 1 - dt * 6.5);
-      this.steerAngle *= Math.max(0, 1 - dt * 6);
+      if (Math.abs(moveInput.x) > 0.05) {
+        // Right (+x) -> negative steer angle (CW right turn); Left (-x) -> positive steer angle (CCW left turn)
+        steerInput = Math.max(-1, Math.min(1, -moveInput.x));
+      }
     }
 
-    if (Math.abs(this.currentSpeed) > 0.03) {
-      this.position.x += Math.sin(this.rotationY) * this.currentSpeed * dt;
-      this.position.z += Math.cos(this.rotationY) * this.currentSpeed * dt;
+    // 3. Progressive steering angle with smooth return-to-center lerp
+    const targetSteer = steerInput * this.maxSteerAngle;
+    const steerLerp = Math.abs(steerInput) > 0.05 ? 7.8 : 11.0;
+    this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, safeDt * steerLerp);
+    if (Math.abs(this.steerAngle) < 0.003 && Math.abs(steerInput) < 0.05) {
+      this.steerAngle = 0;
+    }
+
+    // 4. Longitudinal acceleration, active braking & natural rolling drag
+    if (throttleInput > 0.06) {
+      if (forwardVel < -0.22) {
+        // Active braking while reversing
+        forwardVel = Math.min(0, forwardVel + this.brakeDecel * throttleInput * safeDt);
+      } else {
+        // Progressive acceleration curving smoothly toward maxSpeed
+        const topEndTaper = 1 - Math.max(0, forwardVel / this.maxSpeed) * 0.42;
+        forwardVel = Math.min(
+          this.maxSpeed,
+          forwardVel + this.acceleration * topEndTaper * throttleInput * safeDt
+        );
+      }
+    } else if (throttleInput < -0.06) {
+      const mag = -throttleInput;
+      if (forwardVel > 0.22) {
+        // Active braking while moving forward
+        forwardVel = Math.max(0, forwardVel - this.brakeDecel * mag * safeDt);
+      } else {
+        // Smooth reverse gear
+        forwardVel = Math.max(
+          -this.maxReverseSpeed,
+          forwardVel - this.acceleration * 0.62 * mag * safeDt
+        );
+      }
+    } else {
+      // Natural longitudinal drag & rolling resistance when releasing joystick
+      forwardVel *= Math.pow(0.955, safeDt * 60);
+      const dragStep = this.longitudinalDrag * safeDt;
+      if (Math.abs(forwardVel) <= dragStep) {
+        forwardVel = 0;
+      } else {
+        forwardVel -= Math.sign(forwardVel) * dragStep;
+      }
+    }
+
+    const longitudinalAccel = (forwardVel - prevForwardVel) / safeDt;
+
+    // 5. Speed-proportional steering (zero rotation when stopped, natural reverse inversion)
+    const speedMag = Math.abs(forwardVel);
+    let yawRate = 0;
+    if (speedMag > 0.14) {
+      const dirSign = forwardVel >= 0 ? 1 : -1;
+      const lowSpeedRamp = Math.min(1, speedMag / 2.6);
+      const highSpeedStability = 1 - Math.min(0.28, (speedMag / this.maxSpeed) * 0.28);
+      yawRate =
+        (this.steerAngle / this.maxSteerAngle) *
+        this.maxTurnSpeed *
+        lowSpeedRamp *
+        highSpeedStability *
+        dirSign;
+      this.rotationY += yawRate * safeDt;
+    }
+
+    // 6. Strong lateral tire friction (grip) kills side-slip so tires truly bite the road
+    const gripDecay = Math.pow(this.lateralGrip, safeDt * 60);
+    // Tiny subtle lateral load during hard turns, immediately damped by strong tire grip
+    lateralVel = (lateralVel + yawRate * forwardVel * 0.028 * safeDt) * gripDecay;
+    if (Math.abs(lateralVel) < 0.035) lateralVel = 0;
+
+    // Reconstruct world velocity cleanly along the updated heading
+    const newFwdX = Math.sin(this.rotationY);
+    const newFwdZ = Math.cos(this.rotationY);
+    const newRightX = -Math.cos(this.rotationY);
+    const newRightZ = Math.sin(this.rotationY);
+
+    this.velocity.x = newFwdX * forwardVel + newRightX * lateralVel;
+    this.velocity.z = newFwdZ * forwardVel + newRightZ * lateralVel;
+    this.forwardSpeed = forwardVel;
+    this.lateralSpeed = lateralVel;
+    this.currentSpeed = forwardVel;
+
+    // 7. Integrate world position & damp velocity cleanly on obstacle collisions
+    if (Math.abs(this.velocity.x) > 0.015 || Math.abs(this.velocity.z) > 0.015) {
+      const prevX = this.position.x;
+      const prevZ = this.position.z;
+      this.position.x += this.velocity.x * safeDt;
+      this.position.z += this.velocity.z * safeDt;
 
       chunkManager.resolveCollisions(this.position, this.collisionRadius);
       if (resolveExtraCollisions) {
         resolveExtraCollisions(this.position, this.collisionRadius, this);
       }
+
+      // Sync velocity to actual post-collision displacement so obstacles stop momentum naturally
+      const actualVx = (this.position.x - prevX) / safeDt;
+      const actualVz = (this.position.z - prevZ) / safeDt;
+      const moveDiffSq =
+        (actualVx - this.velocity.x) * (actualVx - this.velocity.x) +
+        (actualVz - this.velocity.z) * (actualVz - this.velocity.z);
+      if (moveDiffSq > 0.4) {
+        this.velocity.x = actualVx * 0.65;
+        this.velocity.z = actualVz * 0.65;
+        this.forwardSpeed = this.velocity.x * newFwdX + this.velocity.z * newFwdZ;
+        this.currentSpeed = this.forwardSpeed;
+      }
     }
 
-    // Terrain height & smooth slope alignment (feels awesome climbing quarry ramp!)
+    // 8. Terrain height & slope alignment
     const groundY = getTerrainHeight(this.position.x, this.position.z);
-    this.position.y += (groundY - this.position.y) * Math.min(1, dt * 16);
+    this.position.y += (groundY - this.position.y) * Math.min(1, safeDt * 18);
     getTerrainNormal(this.position.x, this.position.z, this._normal);
 
     this.group.position.copy(this.position);
@@ -180,15 +300,27 @@ class BaseVehicle {
     this._yawQuat.setFromAxisAngle(this._up, this.rotationY);
     this._tiltQuat.setFromUnitVectors(this._up, this._normal);
     this._quat.multiplyQuaternions(this._tiltQuat, this._yawQuat);
-    this.modelRoot.quaternion.slerp(this._quat, Math.min(1, dt * 10));
+    this.modelRoot.quaternion.slerp(this._quat, Math.min(1, safeDt * 11));
 
-    // Spin wheels & pivot front wheels
-    const wheelSpin = (this.currentSpeed * dt) / 0.52;
+    // 9. Subtle chassis suspension body roll (turns) & pitch (acceleration squat / brake dive)
+    const dirSign = forwardVel >= 0 ? 1 : -1;
+    const rollStrength = (this.steerAngle / this.maxSteerAngle) * Math.min(1, speedMag / 8.0) * dirSign;
+    const targetRoll = rollStrength * 0.085;
+    const targetPitch = -Math.max(-1, Math.min(1, longitudinalAccel / 19)) * 0.052;
+    this.bodyRoll += (targetRoll - this.bodyRoll) * Math.min(1, safeDt * 8.5);
+    this.bodyPitch += (targetPitch - this.bodyPitch) * Math.min(1, safeDt * 9.5);
+    this.chassisBody.rotation.set(this.bodyPitch, 0, this.bodyRoll);
+
+    // 10. Spin wheels, pivot front wheels, and turn interior steering wheel
+    const wheelSpin = (this.forwardSpeed * safeDt) / this.wheelRadius;
     for (const w of this.wheels) {
       w.rotation.x += wheelSpin;
     }
     for (const p of this.frontWheelPivots) {
       p.rotation.y = this.steerAngle;
+    }
+    if (this.steeringWheel) {
+      this.steeringWheel.rotation.z = -this.steerAngle * 3.1;
     }
   }
 }
@@ -204,7 +336,14 @@ export class WoodenCart extends BaseVehicle {
       name: 'Charrette en bois',
       capacity: 20,
       maxSpeed: 10.6,
-      turnRate: 5.2,
+      maxReverseSpeed: 4.5,
+      acceleration: 10.2,
+      brakeDecel: 20.0,
+      longitudinalDrag: 2.3,
+      lateralGrip: 0.78,
+      maxSteerAngle: 0.54,
+      maxTurnSpeed: 2.35,
+      wheelRadius: 0.48,
       collisionRadius: 1.55,
       unlocked: true,
       startX: -6.5,
@@ -212,6 +351,7 @@ export class WoodenCart extends BaseVehicle {
       startRotY: Math.PI * 0.48
     });
     this.seatOffset.set(0, 0.52, 0.92);
+    this.fpsCameraOffset.set(0, 1.84, 0.86);
     this._buildModel();
     this.refreshCargoVisuals();
   }
@@ -227,36 +367,53 @@ export class WoodenCart extends BaseVehicle {
     bed.position.set(0, 0.62, -0.15);
     bed.castShadow = true;
     bed.receiveShadow = true;
-    this.modelRoot.add(bed);
+    this.chassisBody.add(bed);
 
     // Slatted wooden side rails
     for (const sx of [-0.82, 0.82]) {
       const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.52, 2.2), woodMat);
       railTop.position.set(sx, 0.95, -0.4);
       railTop.castShadow = true;
-      this.modelRoot.add(railTop);
+      this.chassisBody.add(railTop);
     }
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.52, 0.1), woodMat);
     backWall.position.set(0, 0.95, -1.48);
     backWall.castShadow = true;
-    this.modelRoot.add(backWall);
+    this.chassisBody.add(backWall);
 
     // Front driver bench & cozy steampunk brass motor tiller
     const bench = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.18, 0.56), darkWoodMat);
     bench.position.set(0, 0.88, 0.96);
     bench.castShadow = true;
-    this.modelRoot.add(bench);
+    this.chassisBody.add(bench);
 
     const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.58, 8), brassMat);
     motor.rotation.x = Math.PI / 2;
     motor.position.set(0, 0.72, 1.48);
     motor.castShadow = true;
-    this.modelRoot.add(motor);
+    this.chassisBody.add(motor);
 
-    const steeringPost = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.62, 6), ironMat);
-    steeringPost.position.set(0, 1.15, 1.32);
-    steeringPost.rotation.x = -0.35;
-    this.modelRoot.add(steeringPost);
+    // Steering column + wooden/brass wheel visible in FPS view
+    const steeringCol = new THREE.Group();
+    steeringCol.position.set(0, 1.24, 1.32);
+    steeringCol.rotation.x = -0.52;
+
+    const steeringPost = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.64, 6), ironMat);
+    steeringPost.position.y = -0.14;
+    steeringCol.add(steeringPost);
+
+    const wheelGroup = new THREE.Group();
+    wheelGroup.position.set(0, 0.18, 0);
+    wheelGroup.rotation.x = Math.PI / 2;
+    const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.032, 6, 14), darkWoodMat);
+    const spokeH = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 0.03), brassMat);
+    const spokeV = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, 0.03), brassMat);
+    const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 8), brassMat);
+    hubCap.rotation.x = Math.PI / 2;
+    wheelGroup.add(wheelRim, spokeH, spokeV, hubCap);
+    steeringCol.add(wheelGroup);
+    this.steeringWheel = wheelGroup;
+    this.chassisBody.add(steeringCol);
 
     // Front cozy lantern
     const lantern = new THREE.Mesh(
@@ -264,9 +421,9 @@ export class WoodenCart extends BaseVehicle {
       new THREE.MeshBasicMaterial({ color: 0xffe494 })
     );
     lantern.position.set(0, 1.16, 1.72);
-    this.modelRoot.add(lantern);
+    this.chassisBody.add(lantern);
 
-    // 4 spoked medieval wooden wheels with iron rims
+    // 4 spoked medieval wooden wheels with iron rims (planted on modelRoot so chassis rolls above them)
     const wheelCoords = [
       { x: -0.98, z: 0.85, front: true },
       { x: 0.98, z: 0.85, front: true },
@@ -310,7 +467,7 @@ export class WoodenCart extends BaseVehicle {
       );
       cube.castShadow = true;
       cube.visible = false;
-      this.modelRoot.add(cube);
+      this.chassisBody.add(cube);
       this.cargoMeshes.push(cube);
     }
 
@@ -328,8 +485,15 @@ export class UtilityVan4x4 extends BaseVehicle {
       id: 'van',
       name: 'Fourgon 4x4',
       capacity: 100,
-      maxSpeed: 18.2,
-      turnRate: 4.8,
+      maxSpeed: 18.5,
+      maxReverseSpeed: 7.2,
+      acceleration: 16.5,
+      brakeDecel: 28.0,
+      longitudinalDrag: 2.5,
+      lateralGrip: 0.8,
+      maxSteerAngle: 0.5,
+      maxTurnSpeed: 2.15,
+      wheelRadius: 0.56,
       collisionRadius: 2.15,
       unlocked: false,
       startX: -13.5,
@@ -338,21 +502,35 @@ export class UtilityVan4x4 extends BaseVehicle {
     });
     this.hasHeadlights = true;
     this.seatOffset.set(0, 0.54, 0.25);
+    // Inside cab, behind dashboard & steering wheel, looking out through the transparent windshield
+    this.fpsCameraOffset.set(0, 2.04, 0.05);
     this._buildModels();
     this.setUnlocked(false);
   }
 
   _buildModels() {
-    // 1. Solid craftable 4x4 model
+    // 1. Solid craftable 4x4 body (mounted on chassisBody for smooth suspension roll/pitch)
     this.solidRoot = new THREE.Group();
-    this.modelRoot.add(this.solidRoot);
+    this.chassisBody.add(this.solidRoot);
+
+    this.solidWheelsRoot = new THREE.Group();
+    this.modelRoot.add(this.solidWheelsRoot);
 
     const bodyMat = createToonMaterial({ textureType: 'rustedMetal', color: 0x8fc3ca });
     const chassisMat = createToonMaterial({ color: 0x2f353b });
+    const dashMat = createToonMaterial({ textureType: 'darkWood', color: 0x43352b });
     const brassMat = createToonMaterial({ textureType: 'brass', color: 0xe6b85c });
-    const windowMat = createToonMaterial({ color: 0x8bd3e6, emissive: 0x1e40af, emissiveIntensity: 0.15 });
     const tireMat = createToonMaterial({ color: 0x232529 });
     const wheelRimMat = createToonMaterial({ textureType: 'brass', color: 0xd9a84e });
+
+    // Transparent cel-tinted windshield glass so FPS cockpit view sees cleanly ahead!
+    const windshieldGlassMat = new THREE.MeshPhongMaterial({
+      color: 0xa6e4f5,
+      transparent: true,
+      opacity: 0.2,
+      shininess: 90,
+      depthWrite: false
+    });
 
     // Heavy 4x4 chassis frame
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.35, 4.7), chassisMat);
@@ -371,13 +549,43 @@ export class UtilityVan4x4 extends BaseVehicle {
     cabLower.castShadow = true;
     this.solidRoot.add(cabLower);
 
+    // Interior Dashboard + Brass Gauges + Live Steering Wheel (for FPS cockpit view!)
+    const dashboard = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.3, 0.42), dashMat);
+    dashboard.position.set(0, 1.62, 0.78);
+    this.solidRoot.add(dashboard);
+
+    const dialMat = new THREE.MeshBasicMaterial({ color: 0xffe49e });
+    for (const dx of [-0.26, 0.26]) {
+      const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.05, 8), brassMat);
+      bezel.rotation.x = Math.PI / 2;
+      bezel.position.set(dx, 1.74, 0.6);
+      const face = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 8), dialMat);
+      face.rotation.x = Math.PI / 2;
+      face.position.set(dx, 1.74, 0.595);
+      face.userData.noOutline = true;
+      this.solidRoot.add(bezel, face);
+    }
+
+    const steeringPivot = new THREE.Group();
+    steeringPivot.position.set(0, 1.75, 0.55);
+    steeringPivot.rotation.x = -0.32;
+    const swRim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.032, 6, 14), chassisMat);
+    const swSpoke1 = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.03), brassMat);
+    const swSpoke2 = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 0.03), brassMat);
+    swSpoke2.position.y = -0.1;
+    const swHub = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.05, 8), brassMat);
+    swHub.rotation.x = Math.PI / 2;
+    steeringPivot.add(swRim, swSpoke1, swSpoke2, swHub);
+    this.solidRoot.add(steeringPivot);
+    this.steeringWheel = steeringPivot;
+
     // Roof + Pillars (tall enough so the pioneer sits comfortably inside the cab!)
     const roof = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 1.54), bodyMat);
     roof.position.set(0, 2.54, 0.22);
     roof.castShadow = true;
     this.solidRoot.add(roof);
 
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.84, 0.1), windowMat);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.84, 0.06), windshieldGlassMat);
     windshield.position.set(0, 2.04, 0.94);
     windshield.rotation.x = -0.16;
     this.solidRoot.add(windshield);
@@ -460,7 +668,7 @@ export class UtilityVan4x4 extends BaseVehicle {
     this.solidRoot.add(this.headlightSpot, this.headlightTarget);
     this.headlightSpot.target = this.headlightTarget;
 
-    // 4 Chunky Off-Road 4x4 Wheels
+    // 4 Chunky Off-Road 4x4 Wheels (mounted on solidWheelsRoot under modelRoot)
     const wheelCoords = [
       { x: -1.16, z: 1.45, front: true },
       { x: 1.16, z: 1.45, front: true },
@@ -481,7 +689,7 @@ export class UtilityVan4x4 extends BaseVehicle {
 
       wheel.add(tire, rim);
       pivot.add(wheel);
-      this.solidRoot.add(pivot);
+      this.solidWheelsRoot.add(pivot);
       this.wheels.push(wheel);
       if (wc.front) this.frontWheelPivots.push(pivot);
     }
@@ -489,7 +697,7 @@ export class UtilityVan4x4 extends BaseVehicle {
     // 40 visual cargo crates/blocks neatly stacked in the rear flatbed (representing 0..100 cargo!)
     const crateGeo = new THREE.BoxGeometry(0.38, 0.36, 0.38);
     for (let i = 0; i < 40; i++) {
-      const layer = Math.floor(i / 16); // up to 3 layers
+      const layer = Math.floor(i / 16);
       const rem = i % 16;
       const col = rem % 4;
       const row = Math.floor(rem / 4);
@@ -507,6 +715,7 @@ export class UtilityVan4x4 extends BaseVehicle {
     }
 
     outlineGroup(this.solidRoot, 24);
+    outlineGroup(this.solidWheelsRoot, 24);
 
     // 2. Holographic Blueprint Preview shown on the parking pad until crafted at Atelier/Forge
     this.blueprintRoot = new THREE.Group();
@@ -535,6 +744,7 @@ export class UtilityVan4x4 extends BaseVehicle {
   setUnlocked(unlocked) {
     this.unlocked = unlocked;
     this.solidRoot.visible = unlocked;
+    this.solidWheelsRoot.visible = unlocked;
     this.blueprintRoot.visible = !unlocked;
     this.setHeadlights(unlocked && this.headlightsOn);
     if (unlocked) this.refreshCargoVisuals();
@@ -588,9 +798,6 @@ export class VehicleManager {
     return best;
   }
 
-  /**
-   * Resolves circle collisions against vehicles (excluding the one being driven).
-   */
   resolveCollisions(pos, radius, ignoreVehicle = null) {
     for (const v of this.vehicles) {
       if (!v.unlocked || v === ignoreVehicle) continue;
@@ -607,9 +814,6 @@ export class VehicleManager {
     }
   }
 
-  /**
-   * Checks whether a circular footprint overlaps any vehicle (for BuildingSystem).
-   */
   hasVehicleAt(x, z, radius) {
     for (const v of this.vehicles) {
       const dist = Math.hypot(x - v.position.x, z - v.position.z);
@@ -691,6 +895,11 @@ export class VehicleManager {
         v.position.set(item.position.x, item.position.y, item.position.z);
       }
       if (typeof item.rotationY === 'number') v.rotationY = item.rotationY;
+      v.velocity.set(0, 0, 0);
+      v.forwardSpeed = 0;
+      v.lateralSpeed = 0;
+      v.currentSpeed = 0;
+      v.steerAngle = 0;
       if (item.cargo) {
         for (const k of RESOURCE_KEYS) v.cargo[k] = Number(item.cargo[k]) || 0;
       }

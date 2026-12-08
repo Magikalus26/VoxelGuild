@@ -163,6 +163,74 @@ body {
   gap: 10px;
 }
 
+/* TPS / FPS Camera Mode Selector (Main Menu & Pause Menu) */
+.camera-mode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: rgba(16, 12, 10, 0.45);
+  border: 2px solid rgba(230, 181, 90, 0.42);
+}
+
+.camera-mode-box.pause-camera-box {
+  margin-bottom: 0;
+}
+
+.camera-mode-label {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ffe8ad;
+  text-align: left;
+}
+
+.camera-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.camera-opt {
+  padding: 9px 10px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--muted);
+  background: rgba(255, 248, 235, 0.08);
+  border: 2px solid var(--ink);
+  border-radius: 11px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.08s ease;
+}
+
+.camera-opt:active {
+  transform: scale(0.97);
+}
+
+.camera-opt.active {
+  color: var(--ink);
+  background: linear-gradient(180deg, #93e5ff 0%, #38bdf8 100%);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55);
+}
+
+/* Subtle Center Reticle for FPS On-Foot Aiming */
+.fps-crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(255, 246, 223, 0.9);
+  border: 2px solid rgba(30, 21, 16, 0.9);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+  pointer-events: none;
+  z-index: 12;
+}
+
 .btn-play-primary {
   width: 100%;
   padding: 15px 22px;

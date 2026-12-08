@@ -4,11 +4,37 @@
  */
 
 const STORAGE_KEY = 'voxelguild_save_v1';
+const PREFS_KEY = 'voxelguild_prefs_v1';
 const SAVE_VERSION = 1;
 
 export class SaveManager {
   constructor() {
     this.lastSaveTimestamp = 0;
+  }
+
+  loadCameraMode() {
+    try {
+      const raw = window.localStorage.getItem(PREFS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.cameraMode === 'fps' || parsed?.cameraMode === 'tps') {
+          return parsed.cameraMode;
+        }
+      }
+      const save = this.loadLocal();
+      if (save?.cameraMode === 'fps' || save?.cameraMode === 'tps') {
+        return save.cameraMode;
+      }
+    } catch {}
+    return 'tps';
+  }
+
+  saveCameraMode(mode) {
+    const valid = mode === 'fps' ? 'fps' : 'tps';
+    try {
+      window.localStorage.setItem(PREFS_KEY, JSON.stringify({ cameraMode: valid }));
+    } catch {}
+    return valid;
   }
 
   hasLocalSave() {
@@ -19,12 +45,13 @@ export class SaveManager {
     }
   }
 
-  buildSnapshot({ player, vehicleManager, buildingSystem, chunkManager, dayTime }) {
+  buildSnapshot({ player, vehicleManager, buildingSystem, chunkManager, dayTime, cameraMode }) {
     return {
       app: 'VoxelGuild',
       version: SAVE_VERSION,
       savedAt: new Date().toISOString(),
       dayTime: typeof dayTime === 'number' ? dayTime : 0.28,
+      cameraMode: cameraMode === 'fps' ? 'fps' : 'tps',
       player: player.serialize(),
       vehicles: vehicleManager.serialize(),
       buildings: buildingSystem.serialize(),
@@ -36,6 +63,7 @@ export class SaveManager {
     try {
       const snapshot = this.buildSnapshot(context);
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      if (context.cameraMode) this.saveCameraMode(context.cameraMode);
       this.lastSaveTimestamp = Date.now();
       return { ok: true, snapshot };
     } catch (err) {
@@ -67,7 +95,7 @@ export class SaveManager {
     return true;
   }
 
-  applySnapshot(snapshot, { player, vehicleManager, buildingSystem, chunkManager, setDayTime }) {
+  applySnapshot(snapshot, { player, vehicleManager, buildingSystem, chunkManager, setDayTime, setCameraMode }) {
     if (!this.validateSave(snapshot)) return false;
 
     if (player.mountedVehicle) {
@@ -79,6 +107,9 @@ export class SaveManager {
     buildingSystem.deserialize(snapshot.buildings || [], player);
     if (typeof snapshot.dayTime === 'number' && typeof setDayTime === 'function') {
       setDayTime(snapshot.dayTime);
+    }
+    if ((snapshot.cameraMode === 'fps' || snapshot.cameraMode === 'tps') && typeof setCameraMode === 'function') {
+      setCameraMode(snapshot.cameraMode, false);
     }
     return true;
   }

@@ -28,6 +28,7 @@ export class HUD {
       btnPlay: $('btn-play'),
       btnContinue: $('btn-continue'),
       hudRoot: $('hud-root'),
+      fpsCrosshair: $('fps-crosshair'),
 
       // Top Resources & Gauges
       resWood: $('res-wood'),
@@ -120,6 +121,13 @@ export class HUD {
 
     onTap(this.el.btnPlay, () => this.handlers.onStartGame(false));
     onTap(this.el.btnContinue, () => this.handlers.onStartGame(true));
+
+    // Synchronized TPS / FPS camera selector buttons (Main Menu & Pause Menu)
+    document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
+      onTap(btn, () => {
+        this.handlers.onSetCameraMode?.(btn.dataset.camMode);
+      });
+    });
 
     // Top bar
     onTap(this.el.btnEmptyVac, () => this.handlers.onEmptyVacuum());
@@ -577,6 +585,18 @@ export class HUD {
   updateSoundButton(muted) {
     if (this.el.btnToggleSound) {
       this.el.btnToggleSound.textContent = muted ? '🔇 Son : Désactivé' : '🔊 Son : Activé';
+    }
+  }
+
+  updateCameraModeUI(mode) {
+    document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.camMode === mode);
+    });
+  }
+
+  setFpsCrosshairVisible(visible) {
+    if (this.el.fpsCrosshair) {
+      this.el.fpsCrosshair.classList.toggle('hidden', !visible);
     }
   }
 }

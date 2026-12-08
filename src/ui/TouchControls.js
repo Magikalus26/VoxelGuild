@@ -270,6 +270,8 @@ export class TouchControls {
         this.callbacks.onSnapToggle?.();
       } else if (e.code === 'KeyL') {
         this.callbacks.onHeadlightsToggle?.();
+      } else if (e.code === 'KeyV') {
+        this.callbacks.onCameraModeToggle?.();
       } else if (e.code === 'Escape') {
         this.callbacks.onPauseToggle?.();
       }

@@ -26,13 +26,22 @@ class VoxelGuildGame {
     this.autoSaveTimer = 0;
     this.vacuumFullToastCooldown = 0;
 
-    // 3rd-person orbit camera state
+    // Camera state (TPS 3rd-person orbit & FPS 1st-person subjective/cockpit)
+    this.cameraMode = 'tps'; // restored from SaveManager below
     this.cameraYaw = Math.PI * 1.48; // Looking across camp toward the open-pit quarry
     this.cameraPitch = 0.44;
+    this.fpsPitch = 0.06;
+    this.vehicleLookYaw = 0;
+    this.vehicleLookPitch = 0.04;
     this.cameraDistance = 10.5;
     this.cameraShake = 0;
     this._camTarget = new THREE.Vector3();
     this._camDesired = new THREE.Vector3();
+    this._fpsCamPos = new THREE.Vector3();
+    this._fpsCamQuat = new THREE.Quaternion();
+    this._flipYQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+    this._lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._lookQuat = new THREE.Quaternion();
     this._nozzlePos = new THREE.Vector3();
     this._dummy = new THREE.Object3D();
     this._zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -40,6 +49,7 @@ class VoxelGuildGame {
 
     this.sound = new SoundFX();
     this.saveManager = new SaveManager();
+    this.cameraMode = this.saveManager.loadCameraMode();
 
     this._initRendererAndScene();
     this._initLightingAndSky();
@@ -50,6 +60,7 @@ class VoxelGuildGame {
     // Core game systems
     this.chunkManager = new ChunkManager(this.scene);
     this.player = new Player(this.scene);
+    this.player.attachCamera(this.camera);
     this.vehicleManager = new VehicleManager(this.scene);
     this.buildingSystem = new BuildingSystem(this.scene);
     this.craftingSystem = new CraftingSystem(this.player, this.vehicleManager, this.buildingSystem);
@@ -58,6 +69,7 @@ class VoxelGuildGame {
     this.chunkManager.update(this.player.position, 0.016, 0);
 
     this._initControlsAndHUD();
+    this.hud.updateCameraModeUI(this.cameraMode);
 
     // Responsive resize handling (iPhone rotation & Safari dynamic toolbar)
     window.addEventListener('resize', () => this._onResize());
@@ -89,7 +101,8 @@ class VoxelGuildGame {
     this.scene.background = new THREE.Color(0x8fd0ee);
     this.scene.fog = new THREE.Fog(0xa4d7ee, 48, 108);
 
-    this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.2, 165);
+    this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.12, 165);
+    this.scene.add(this.camera);
   }
 
   _initLightingAndSky() {
@@ -280,6 +293,7 @@ class VoxelGuildGame {
         this.hud.showToast('Cycle lumineux avancé');
       },
       onSandboxUnlock: () => this._activateSandboxPreview(),
+      onSetCameraMode: (mode) => this._setCameraMode(mode, true),
       onResetGame: () => this._resetGame(),
       onModalClosed: () => {
         this.paused = false;
@@ -317,6 +331,10 @@ class VoxelGuildGame {
         }
       },
       onHeadlightsToggle: () => this._toggleHeadlights(),
+      onCameraModeToggle: () => {
+        if (!this.started) return;
+        this._setCameraMode(this.cameraMode === 'fps' ? 'tps' : 'fps', true);
+      },
       onPauseToggle: () => {
         if (!this.started) return;
         if (this.hud.activeModal) {
@@ -328,10 +346,49 @@ class VoxelGuildGame {
     });
   }
 
+  _setCameraMode(mode, notify = true) {
+    const next = mode === 'fps' ? 'fps' : 'tps';
+    this.cameraMode = next;
+    this.saveManager.saveCameraMode(next);
+    this.hud.updateCameraModeUI(next);
+
+    // Adjust comfortable FOV (slightly wider in FPS for mobile screens)
+    this.camera.fov = next === 'fps' ? 66 : 56;
+    this.camera.updateProjectionMatrix();
+
+    this.vehicleLookYaw = 0;
+    this.vehicleLookPitch = 0.04;
+
+    if (this.started) {
+      if (next === 'fps' && !this.player.mountedVehicle) {
+        // Align FPS look direction cleanly to the pioneer's current facing
+        this.cameraYaw = this.player.rotationY - Math.PI;
+        this.fpsPitch = 0.06;
+      } else if (next === 'tps' && this.player.mountedVehicle) {
+        this.cameraYaw = this.player.mountedVehicle.rotationY + Math.PI;
+        this.cameraPitch = 0.4;
+      }
+      this.player.setFirstPersonMode(next === 'fps');
+      this.hud.setFpsCrosshairVisible(next === 'fps' && !this.player.mountedVehicle);
+      this._autoSave();
+    }
+
+    if (notify) {
+      this.sound.playUI();
+      if (this.started) {
+        this.hud.showToast(
+          next === 'fps' ? 'Caméra : Vue FPS (1re personne)' : 'Caméra : Vue TPS (3e personne)',
+          'info'
+        );
+      }
+    }
+  }
+
   _startGame(loadSaved) {
     this.sound.unlock();
     this.sound.playCraft();
 
+    const selectedMenuMode = this.cameraMode;
     if (loadSaved) {
       const saved = this.saveManager.loadLocal();
       if (saved) {
@@ -339,13 +396,15 @@ class VoxelGuildGame {
         this.chunkManager.update(this.player.position, 0.016, this.elapsed);
       }
     } else {
-      // Fresh cozy vertical slice start with a tiny starter pack of 2 Wood so crafting feels welcoming
       this.saveManager.clearLocal();
     }
 
+    // Respect the TPS/FPS choice the player just selected on the Main Menu
     this.started = true;
     this.cameraYaw = Math.PI * 1.48;
     this.cameraPitch = 0.44;
+    this.fpsPitch = 0.06;
+    this._setCameraMode(selectedMenuMode, false);
     this.hud.hideTitleScreen();
     this.hud.showToast(
       loadSaved ? 'Progression restaurée ! Bienvenue dans VoxelGuild.' : 'Bienvenue ! La Carrière se trouve à l\'Est →',
@@ -434,6 +493,13 @@ class VoxelGuildGame {
       const dismountPos = veh.getDismountPosition();
       this.player.setMounted(null);
       this.player.position.copy(dismountPos);
+      this.vehicleLookYaw = 0;
+      this.vehicleLookPitch = 0.04;
+      if (this.cameraMode === 'fps') {
+        this.cameraYaw = this.player.rotationY - Math.PI;
+        this.fpsPitch = 0.06;
+      }
+      this.hud.setFpsCrosshairVisible(this.cameraMode === 'fps');
       this.sound.playUI();
       this.hud.showToast(`Descendu : ${veh.name}`);
       this._autoSave();
@@ -451,6 +517,12 @@ class VoxelGuildGame {
     this.player.isVacuuming = false;
     this.sound.setVacuumSound(false);
     this.player.setMounted(near);
+    this.vehicleLookYaw = 0;
+    this.vehicleLookPitch = 0.04;
+    if (this.cameraMode === 'tps') {
+      this.cameraYaw = near.rotationY + Math.PI;
+    }
+    this.hud.setFpsCrosshairVisible(false);
     this.sound.playUI();
     this.hud.showToast(`Conduite : ${near.name} (Coffre ${near.getCargoTotal()}/${near.capacity})`, 'success');
   }
@@ -844,9 +916,71 @@ class VoxelGuildGame {
     }
 
     const camDelta = this.controls.consumeCameraDelta();
-    if (!this.hud.activeModal) {
+    const allowLook = !this.hud.activeModal;
+
+    if (this.cameraShake > 0) {
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.6);
+    }
+
+    // --- MODE FPS (1re personne) ---
+    if (this.cameraMode === 'fps') {
+      if (isDriving && this.player.mountedVehicle) {
+        // Vehicle Cockpit View: seated behind steering wheel looking through windshield,
+        // with smooth touch/mouse left-right glance
+        const veh = this.player.mountedVehicle;
+        if (allowLook) {
+          this.vehicleLookYaw = Math.max(-1.25, Math.min(1.25, this.vehicleLookYaw - camDelta.x * 0.0055));
+          this.vehicleLookPitch = Math.max(-0.32, Math.min(0.42, this.vehicleLookPitch + camDelta.y * 0.0042));
+        }
+
+        veh.getFpsCameraTransform(this._fpsCamPos, this._fpsCamQuat);
+        this._lookEuler.set(-this.vehicleLookPitch, this.vehicleLookYaw, 0, 'YXZ');
+        this._lookQuat.setFromEuler(this._lookEuler);
+        this._fpsCamQuat.multiply(this._flipYQuat).multiply(this._lookQuat);
+
+        this.camera.position.copy(this._fpsCamPos);
+        this.camera.quaternion.copy(this._fpsCamQuat);
+        return;
+      }
+
+      // On-Foot FPS View: eye-height camera with subjective held tool bottom-right
+      if (allowLook) {
+        this.cameraYaw -= camDelta.x * 0.0062;
+        this.fpsPitch = Math.max(-0.92, Math.min(1.05, this.fpsPitch + camDelta.y * 0.0052));
+      }
+
+      const eyeBob = this.player.bodyRoot ? this.player.bodyRoot.position.y * 0.55 : 0;
+      let ex = this.player.position.x;
+      let ey = this.player.position.y + 1.56 + eyeBob;
+      let ez = this.player.position.z;
+
+      if (this.cameraShake > 0) {
+        ex += (Math.random() - 0.5) * this.cameraShake * 0.35;
+        ey += (Math.random() - 0.5) * this.cameraShake * 0.35;
+      }
+
+      this.camera.position.set(ex, ey, ez);
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(-this.fpsPitch, this.cameraYaw, 0);
+      return;
+    }
+
+    // --- MODE TPS (3e personne) ---
+    if (allowLook) {
       this.cameraYaw -= camDelta.x * 0.0062;
       this.cameraPitch = Math.max(0.16, Math.min(1.12, this.cameraPitch + camDelta.y * 0.0052));
+    }
+
+    // Gentle chase-camera alignment behind vehicle while driving forward (still allows free 360° touch drag)
+    if (isDriving && this.player.mountedVehicle && Math.abs(camDelta.x) < 0.01) {
+      const veh = this.player.mountedVehicle;
+      if (veh.forwardSpeed > 1.2) {
+        const behindYaw = veh.rotationY + Math.PI;
+        let diff = behindYaw - this.cameraYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.cameraYaw += diff * Math.min(1, dt * 2.4);
+      }
     }
 
     const desiredDist = isDriving ? 13.5 : this.buildingSystem.active ? 12.2 : 9.8;
@@ -867,7 +1001,6 @@ class VoxelGuildGame {
     if (camY < groundAtCam) camY = groundAtCam;
 
     if (this.cameraShake > 0) {
-      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.6);
       camX += (Math.random() - 0.5) * this.cameraShake;
       camY += (Math.random() - 0.5) * this.cameraShake;
     }
@@ -883,7 +1016,8 @@ class VoxelGuildGame {
       vehicleManager: this.vehicleManager,
       buildingSystem: this.buildingSystem,
       chunkManager: this.chunkManager,
-      dayTime: this.dayTime
+      dayTime: this.dayTime,
+      cameraMode: this.cameraMode
     };
   }
 
@@ -895,6 +1029,9 @@ class VoxelGuildGame {
       chunkManager: this.chunkManager,
       setDayTime: (t) => {
         this.dayTime = t;
+      },
+      setCameraMode: (mode, notify) => {
+        this._setCameraMode(mode, notify);
       }
     };
   }
@@ -980,6 +1117,10 @@ class VoxelGuildGame {
     // Update Building hologram preview & placed lights
     this.buildingSystem.update(this.player, this.chunkManager, this.vehicleManager, this.elapsed, nightFactor);
 
+    // Update TPS / FPS camera first so FPS nozzle tip world coordinates are exact for vacuum suction
+    this._updateCamera(dt, focusPos, Boolean(this.player.mountedVehicle));
+    this.camera.updateMatrixWorld();
+
     // Update collectible drops, vacuum vortex physics & particles
     this._updateDropsAndVacuum(dt);
 
@@ -998,9 +1139,6 @@ class VoxelGuildGame {
     } else {
       this.targetRing.visible = false;
     }
-
-    // Update 3rd-person orbit camera
-    this._updateCamera(dt, focusPos, Boolean(this.player.mountedVehicle));
 
     // Sync minimalist HUD
     if (this.started) {
