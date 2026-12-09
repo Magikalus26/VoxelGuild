@@ -268,6 +268,10 @@ export class TouchControls {
         this.callbacks.onRotateBuild?.();
       } else if (e.code === 'KeyG') {
         this.callbacks.onSnapToggle?.();
+      } else if (e.code === 'KeyP') {
+        this.callbacks.onPipetteToggle?.();
+      } else if (e.code === 'KeyX') {
+        this.callbacks.onDemolishToggle?.();
       } else if (e.code === 'KeyL') {
         this.callbacks.onHeadlightsToggle?.();
       } else if (e.code === 'KeyV') {

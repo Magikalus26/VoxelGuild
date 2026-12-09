@@ -836,7 +836,7 @@ export class Player {
   /**
    * Updates movement, collisions, and procedural cel-shaded character & FPS viewmodel animations.
    */
-  update(dt, elapsed, moveInput, cameraYaw, chunkManager, resolveExtraCollisions, onSwingImpact) {
+  update(dt, elapsed, moveInput, cameraYaw, chunkManager, resolveExtraCollisions, onSwingImpact, buildingSystem = null) {
     if (this.swingCooldown > 0) this.swingCooldown = Math.max(0, this.swingCooldown - dt);
 
     // If driving a vehicle, seat the pioneer inside the driver's seat
@@ -895,9 +895,14 @@ export class Player {
       resolveExtraCollisions(this.position, this.radius);
     }
 
-    // Smoothly snap to deterministic terrain elevation
-    const groundY = getTerrainHeight(this.position.x, this.position.z);
-    this.position.y += (groundY - this.position.y) * Math.min(1, dt * 22);
+    // Climbable wall ladders & walkable modular floors / stairs / foundations
+    const climbing = buildingSystem ? buildingSystem.tryClimbLadder(this, moveInput, dt) : false;
+    if (!climbing) {
+      const floorY = buildingSystem
+        ? buildingSystem.getWalkableFloorHeight(this.position.x, this.position.z, this.position.y)
+        : getTerrainHeight(this.position.x, this.position.z);
+      this.position.y += (floorY - this.position.y) * Math.min(1, dt * 22);
+    }
 
     this.group.position.copy(this.position);
     this.group.rotation.set(0, this.rotationY, 0);

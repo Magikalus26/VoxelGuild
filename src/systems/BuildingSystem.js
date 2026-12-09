@@ -1,376 +1,201 @@
 import * as THREE from 'three';
-import {
-  createToonMaterial,
-  outlineGroup
-} from '../utils/ProceduralAssets.js';
+import { getInkBacksideMaterial } from '../utils/ProceduralAssets.js';
 import { getTerrainHeight, isInQuarryPit } from '../world/ChunkManager.js';
+import {
+  BUILD_TABS,
+  BUILDING_CATALOG,
+  getBuildingDef,
+  getBuildingsByTab,
+  getVariantOptions,
+  getStructureMaterial
+} from './BuildCatalog.js';
+import {
+  getInstancedGeometry,
+  getInstancedMaterial,
+  createBuildingMesh
+} from './BuildModels.js';
 
-export const BUILDING_CATALOG = [
-  {
-    id: 'forge',
-    name: 'Atelier / Forge',
-    category: 'batiment',
-    icon: '⚒️',
-    desc: 'Débloque les Pioches Fer & Tech et le Fourgon 4x4.',
-    radius: 2.8,
-    sizeX: 4.8,
-    sizeZ: 3.8,
-    cost: { wood: 6, stone: 8 }
-  },
-  {
-    id: 'house',
-    name: 'Maison Médiévale',
-    category: 'batiment',
-    icon: '🏠',
-    desc: 'Maison cosy à colombages et toit de tuiles.',
-    radius: 3.0,
-    sizeX: 5.0,
-    sizeZ: 4.6,
-    cost: { wood: 10, stone: 8 }
-  },
-  {
-    id: 'workbench',
-    name: 'Établi en bois',
-    category: 'mobilier',
-    icon: '🪚',
-    desc: 'Station de craft rapide pour outils et meubles.',
-    radius: 1.15,
-    sizeX: 2.0,
-    sizeZ: 1.2,
-    cost: { wood: 4 }
-  },
-  {
-    id: 'anvil',
-    name: 'Enclume',
-    category: 'mobilier',
-    icon: '🔨',
-    desc: 'Enclume de forgeron sur billot de chêne.',
-    radius: 0.9,
-    sizeX: 1.2,
-    sizeZ: 1.2,
-    cost: { wood: 2, iron: 4 }
-  },
-  {
-    id: 'chest',
-    name: 'Coffre de stockage',
-    category: 'mobilier',
-    icon: '🧰',
-    desc: 'Augmente la capacité du sac (+25 blocs par coffre).',
-    radius: 1.0,
-    sizeX: 1.5,
-    sizeZ: 1.0,
-    cost: { wood: 5, stone: 2 }
-  },
-  {
-    id: 'bench',
-    name: 'Banc en bois',
-    category: 'mobilier',
-    icon: '🪑',
-    desc: 'Banc médiéval cosy pour aménager ton camp.',
-    radius: 1.1,
-    sizeX: 2.2,
-    sizeZ: 1.0,
-    cost: { wood: 3 }
-  },
-  {
-    id: 'lamp',
-    name: 'Lampadaire',
-    category: 'mobilier',
-    icon: '🏮',
-    desc: 'Lanterne steampunk en laiton éclairant la nuit.',
-    radius: 0.65,
-    sizeX: 0.9,
-    sizeZ: 0.9,
-    cost: { wood: 2, stone: 3 }
-  }
-];
-
-export function getBuildingDef(id) {
-  return BUILDING_CATALOG.find((b) => b.id === id) || null;
-}
+export { BUILD_TABS, BUILDING_CATALOG, getBuildingDef, getBuildingsByTab, getVariantOptions };
 
 /**
- * Constructs a detailed cel-shaded procedural 3D model for any building or medieval furniture item.
+ * GPU-friendly dynamic InstancedMesh batch manager.
+ * Groups repeated modular blocks (bricks, foundations, slabs, pillars, roofs, roads, sidewalks)
+ * by (blockId, materialVariant) so players can build entire cities at 60 FPS on iPhone 16e.
  */
-function createBuildingMesh(typeId) {
-  const group = new THREE.Group();
-  const woodMat = createToonMaterial({ textureType: 'wood', color: 0xb67a44 });
-  const darkWoodMat = createToonMaterial({ textureType: 'darkWood', color: 0x623c20 });
-  const stoneMat = createToonMaterial({ textureType: 'stone', color: 0xa4aab3 });
-  const plasterMat = createToonMaterial({ textureType: 'plasterTimber', color: 0xf7efe0 });
-  const roofMat = createToonMaterial({ textureType: 'roofTile', color: 0xc25b40 });
-  const slateMat = createToonMaterial({ textureType: 'stone', color: 0x4b5563 });
-  const brassMat = createToonMaterial({ textureType: 'brass', color: 0xe6b85c });
-  const ironMat = createToonMaterial({ color: 0x3b4048 });
-  const warmGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd570 });
-  const fireGlowMat = new THREE.MeshBasicMaterial({ color: 0xff7b29 });
+class InstancedBatchManager {
+  constructor(parentGroup) {
+    this.parentGroup = parentGroup;
+    this.batches = new Map(); // key -> { key, id, variant, geo, mat, capacity, count, mainMesh, outlineMesh, freeSlots, records }
+    this._dummy = new THREE.Object3D();
+    this._zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  }
 
-  switch (typeId) {
-    case 'forge': {
-      // Stone workshop foundation
-      const base = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.5, 3.8), stoneMat);
-      base.position.y = 0.25;
-      base.receiveShadow = true;
-      base.castShadow = true;
-      group.add(base);
+  _getBatchKey(id, variant) {
+    return `${id}:${variant || 'default'}`;
+  }
 
-      // Left enclosed workshop wing (timber-plaster)
-      const walls = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.35, 3.2), plasterMat);
-      walls.position.set(-0.95, 1.65, 0);
-      walls.castShadow = true;
-      walls.receiveShadow = true;
-      group.add(walls);
+  _createBatch(id, variant, initialCapacity = 64) {
+    const key = this._getBatchKey(id, variant);
+    const geo = getInstancedGeometry(id);
+    const mat = getInstancedMaterial(id, variant);
+    const isGlass =
+      (id.startsWith('brick_') || id === 'foundation_2x2' || id === 'pillar_05x2') &&
+      getStructureMaterial(variant).isGlass;
 
-      // Right open blacksmith canopy pillars
-      for (const pz of [-1.45, 1.45]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.35, 0.24), darkWoodMat);
-        post.position.set(2.0, 1.65, pz);
-        post.castShadow = true;
-        group.add(post);
-      }
+    const mainMesh = new THREE.InstancedMesh(geo, mat, initialCapacity);
+    mainMesh.castShadow = !isGlass && !id.startsWith('road_') && id !== 'carwash_drain';
+    mainMesh.receiveShadow = true;
+    mainMesh.frustumCulled = false;
 
-      // Stone forge hearth + glowing furnace mouth
-      const furnace = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.65, 1.45), stoneMat);
-      furnace.position.set(1.0, 1.32, -0.85);
-      furnace.castShadow = true;
-      group.add(furnace);
-
-      const fireBox = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.62, 0.2), fireGlowMat);
-      fireBox.position.set(1.0, 1.25, -0.08);
-      fireBox.userData.noOutline = true;
-      group.add(fireBox);
-
-      // Tall stone & brass chimney
-      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.82, 2.8, 0.82), stoneMat);
-      chimney.position.set(1.0, 3.4, -0.95);
-      chimney.castShadow = true;
-      group.add(chimney);
-
-      const brassCap = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.45, 0.28, 6), brassMat);
-      brassCap.position.set(1.0, 4.92, -0.95);
-      group.add(brassCap);
-
-      // Steep pitched slate roof covering both workshop & forge bay
-      const roofGeo = new THREE.ConeGeometry(3.85, 1.9, 4);
-      roofGeo.rotateY(Math.PI / 4);
-      const roof = new THREE.Mesh(roofGeo, slateMat);
-      roof.scale.set(1.08, 1.0, 0.88);
-      roof.position.set(0.05, 3.7, 0);
-      roof.castShadow = true;
-      group.add(roof);
-
-      // Built-in side anvil under canopy
-      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.62, 7), darkWoodMat);
-      stump.position.set(1.35, 0.8, 0.85);
-      const anvilTop = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.28, 0.32), ironMat);
-      anvilTop.position.set(1.35, 1.22, 0.85);
-      group.add(stump, anvilTop);
-
-      // Warm workshop window
-      const win = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.72, 0.1), warmGlowMat);
-      win.position.set(-0.95, 1.85, 1.62);
-      group.add(win);
-
-      // Subtle warm forge light
-      const light = new THREE.PointLight(0xff8a3d, 2.2, 12, 1.6);
-      light.position.set(1.1, 1.6, 0.4);
-      group.add(light);
-      group.userData.dynamicLight = light;
-      break;
+    let outlineMesh = null;
+    if (!isGlass) {
+      outlineMesh = new THREE.InstancedMesh(geo, getInkBacksideMaterial(), initialCapacity);
+      outlineMesh.castShadow = false;
+      outlineMesh.receiveShadow = false;
+      outlineMesh.frustumCulled = false;
     }
 
-    case 'house': {
-      // Stone foundation
-      const base = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.55, 4.4), stoneMat);
-      base.position.y = 0.275;
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+    for (let i = 0; i < initialCapacity; i++) {
+      mainMesh.setMatrixAt(i, this._zeroMat);
+      if (outlineMesh) outlineMesh.setMatrixAt(i, this._zeroMat);
+    }
+    mainMesh.instanceMatrix.needsUpdate = true;
+    if (outlineMesh) outlineMesh.instanceMatrix.needsUpdate = true;
 
-      // Main timber-frame medieval cottage body (colombages)
-      const body = new THREE.Mesh(new THREE.BoxGeometry(4.5, 2.65, 4.0), plasterMat);
-      body.position.y = 1.88;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      group.add(body);
+    this.parentGroup.add(mainMesh);
+    if (outlineMesh) this.parentGroup.add(outlineMesh);
 
-      // Slightly overhanging upper timber beam trim
-      const beamTrim = new THREE.Mesh(new THREE.BoxGeometry(4.78, 0.22, 4.28), darkWoodMat);
-      beamTrim.position.y = 3.22;
-      group.add(beamTrim);
+    const batch = {
+      key,
+      id,
+      variant,
+      geo,
+      mat,
+      isGlass,
+      capacity: initialCapacity,
+      nextSlot: 0,
+      freeSlots: [],
+      mainMesh,
+      outlineMesh,
+      records: new Map()
+    };
+    this.batches.set(key, batch);
+    return batch;
+  }
 
-      // Pitched terracotta tiled gable roof
-      const roofShape = new THREE.Shape();
-      roofShape.moveTo(-2.75, 0);
-      roofShape.lineTo(0, 2.15);
-      roofShape.lineTo(2.75, 0);
-      roofShape.closePath();
-      const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: 4.6, bevelEnabled: false });
-      roofGeo.translate(0, 0, -2.3);
-      const roof = new THREE.Mesh(roofGeo, roofMat);
-      roof.position.y = 3.25;
-      roof.castShadow = true;
-      group.add(roof);
+  _growBatch(batch) {
+    const newCap = batch.capacity * 2;
+    const newMain = new THREE.InstancedMesh(batch.geo, batch.mat, newCap);
+    newMain.castShadow = batch.mainMesh.castShadow;
+    newMain.receiveShadow = true;
+    newMain.frustumCulled = false;
 
-      // Chimney
-      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.75, 0.7), stoneMat);
-      chim.position.set(1.25, 4.65, -0.75);
-      chim.castShadow = true;
-      group.add(chim);
-
-      // Cozy Oak Front Door + Brass Handle + Step
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.72, 0.14), darkWoodMat);
-      door.position.set(0, 1.4, 2.04);
-      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), brassMat);
-      handle.position.set(0.32, 1.38, 2.14);
-      const step = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.26, 0.65), stoneMat);
-      step.position.set(0, 0.13, 2.35);
-      group.add(door, handle, step);
-
-      // Warm lit mullioned windows (front + sides)
-      const winPositions = [
-        [-1.35, 1.92, 2.04, 0],
-        [1.35, 1.92, 2.04, 0],
-        [-2.28, 1.92, 0, Math.PI / 2],
-        [2.28, 1.92, 0, Math.PI / 2]
-      ];
-      for (const [wx, wy, wz, ry] of winPositions) {
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.84, 0.12), darkWoodMat);
-        frame.position.set(wx, wy, wz);
-        frame.rotation.y = ry;
-        const glass = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.66, 0.15), warmGlowMat);
-        glass.position.set(wx, wy, wz);
-        glass.rotation.y = ry;
-        glass.userData.noOutline = true;
-        group.add(frame, glass);
-      }
-
-      const houseLight = new THREE.PointLight(0xffd27d, 1.4, 11, 1.6);
-      houseLight.position.set(0, 2.1, 2.9);
-      group.add(houseLight);
-      group.userData.dynamicLight = houseLight;
-      break;
+    let newOut = null;
+    if (batch.outlineMesh) {
+      newOut = new THREE.InstancedMesh(batch.geo, getInkBacksideMaterial(), newCap);
+      newOut.frustumCulled = false;
     }
 
-    case 'workbench': {
-      const top = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.18, 1.05), woodMat);
-      top.position.y = 0.96;
-      top.castShadow = true;
-      top.receiveShadow = true;
-      group.add(top);
-
-      const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.1, 0.82), darkWoodMat);
-      shelf.position.y = 0.34;
-      group.add(shelf);
-
-      for (const lx of [-0.82, 0.82]) {
-        for (const lz of [-0.4, 0.4]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 0.14), darkWoodMat);
-          leg.position.set(lx, 0.46, lz);
-          leg.castShadow = true;
-          group.add(leg);
+    const tmp = new THREE.Matrix4();
+    for (let i = 0; i < newCap; i++) {
+      if (i < batch.capacity) {
+        batch.mainMesh.getMatrixAt(i, tmp);
+        newMain.setMatrixAt(i, tmp);
+        if (newOut && batch.outlineMesh) {
+          batch.outlineMesh.getMatrixAt(i, tmp);
+          newOut.setMatrixAt(i, tmp);
         }
+      } else {
+        newMain.setMatrixAt(i, this._zeroMat);
+        if (newOut) newOut.setMatrixAt(i, this._zeroMat);
       }
-      // Brass vise & mallet on top
-      const vise = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.24), brassMat);
-      vise.position.set(-0.75, 0.92, 0.56);
-      const toolBox = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.32), brassMat);
-      toolBox.position.set(0.45, 1.14, -0.18);
-      group.add(vise, toolBox);
-      break;
+    }
+    newMain.instanceMatrix.needsUpdate = true;
+    if (newOut) newOut.instanceMatrix.needsUpdate = true;
+
+    this.parentGroup.remove(batch.mainMesh);
+    batch.mainMesh.dispose();
+    batch.mainMesh = newMain;
+    this.parentGroup.add(newMain);
+
+    if (batch.outlineMesh && newOut) {
+      this.parentGroup.remove(batch.outlineMesh);
+      batch.outlineMesh.dispose();
+      batch.outlineMesh = newOut;
+      this.parentGroup.add(newOut);
+    }
+    batch.capacity = newCap;
+  }
+
+  add(record) {
+    const key = this._getBatchKey(record.id, record.material);
+    let batch = this.batches.get(key);
+    if (!batch) {
+      batch = this._createBatch(record.id, record.material, 64);
     }
 
-    case 'anvil': {
-      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.68, 8), darkWoodMat);
-      stump.position.y = 0.34;
-      stump.castShadow = true;
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.1, 8), ironMat);
-      band.position.y = 0.54;
-      const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.42), ironMat);
-      baseFoot.position.y = 0.77;
-      const waist = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.28), ironMat);
-      waist.position.y = 0.96;
-      const face = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 0.38), ironMat);
-      face.position.y = 1.16;
-      face.castShadow = true;
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.45, 6), ironMat);
-      horn.rotation.z = -Math.PI / 2;
-      horn.position.set(0.65, 1.18, 0);
-      group.add(stump, band, baseFoot, waist, face, horn);
-      break;
-    }
-
-    case 'chest': {
-      const lower = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.68, 0.92), woodMat);
-      lower.position.y = 0.34;
-      lower.castShadow = true;
-      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.42, 8, 1, false, 0, Math.PI), darkWoodMat);
-      lid.rotation.z = Math.PI / 2;
-      lid.rotation.x = Math.PI / 2;
-      lid.position.y = 0.68;
-      lid.castShadow = true;
-      const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.96, 0.98), brassMat);
-      strapL.position.set(-0.46, 0.5, 0);
-      const strapR = strapL.clone();
-      strapR.position.x = 0.46;
-      const lock = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.12), brassMat);
-      lock.position.set(0, 0.64, 0.48);
-      group.add(lower, lid, strapL, strapR, lock);
-      break;
-    }
-
-    case 'bench': {
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 0.56), woodMat);
-      seat.position.y = 0.52;
-      seat.castShadow = true;
-      const back = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.46, 0.12), woodMat);
-      back.position.set(0, 0.92, -0.25);
-      back.rotation.x = -0.14;
-      back.castShadow = true;
-      group.add(seat, back);
-
-      for (const sx of [-0.82, 0.82]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 0.52), ironMat);
-        leg.position.set(sx, 0.26, 0);
-        leg.castShadow = true;
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.65, 0.1), ironMat);
-        post.position.set(sx, 0.82, -0.24);
-        group.add(leg, post);
+    let slot;
+    if (batch.freeSlots.length > 0) {
+      slot = batch.freeSlots.pop();
+    } else {
+      if (batch.nextSlot >= batch.capacity) {
+        this._growBatch(batch);
       }
-      break;
+      slot = batch.nextSlot++;
     }
 
-    case 'lamp': {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 0.4, 8), ironMat);
-      base.position.y = 0.2;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 3.1, 7), ironMat);
-      pole.position.y = 1.9;
-      pole.castShadow = true;
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.1, 0.1), brassMat);
-      arm.position.set(0.32, 3.38, 0);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.24, 6), brassMat);
-      cap.position.set(0.64, 3.3, 0);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.34), warmGlowMat);
-      glass.position.set(0.64, 2.98, 0);
-      glass.userData.noOutline = true;
-      group.add(base, pole, arm, cap, glass);
+    record.batchKey = key;
+    record.instanceSlot = slot;
+    batch.records.set(slot, record);
 
-      const lampLight = new THREE.PointLight(0xffd782, 3.0, 15, 1.5);
-      lampLight.position.set(0.64, 2.85, 0);
-      group.add(lampLight);
-      group.userData.dynamicLight = lampLight;
-      break;
-    }
+    this._writeSlot(batch, slot, record);
+  }
 
-    default: {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), woodMat);
-      box.position.y = 0.5;
-      group.add(box);
+  _writeSlot(batch, slot, record) {
+    this._dummy.position.set(record.x, record.y, record.z);
+    this._dummy.rotation.set(0, record.rotY, 0);
+    this._dummy.scale.set(1, 1, 1);
+    this._dummy.updateMatrix();
+    batch.mainMesh.setMatrixAt(slot, this._dummy.matrix);
+    batch.mainMesh.instanceMatrix.needsUpdate = true;
+
+    if (batch.outlineMesh) {
+      const isFlat = record.sy <= 0.3;
+      this._dummy.scale.set(isFlat ? 1.012 : 1.032, isFlat ? 1.08 : 1.032, isFlat ? 1.012 : 1.032);
+      this._dummy.updateMatrix();
+      batch.outlineMesh.setMatrixAt(slot, this._dummy.matrix);
+      batch.outlineMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
-  outlineGroup(group, 24);
-  return group;
+  remove(record) {
+    if (!record.batchKey || record.instanceSlot == null) return;
+    const batch = this.batches.get(record.batchKey);
+    if (!batch) return;
+    const slot = record.instanceSlot;
+    batch.mainMesh.setMatrixAt(slot, this._zeroMat);
+    batch.mainMesh.instanceMatrix.needsUpdate = true;
+    if (batch.outlineMesh) {
+      batch.outlineMesh.setMatrixAt(slot, this._zeroMat);
+      batch.outlineMesh.instanceMatrix.needsUpdate = true;
+    }
+    batch.records.delete(slot);
+    batch.freeSlots.push(slot);
+    record.batchKey = null;
+    record.instanceSlot = null;
+  }
+
+  clearAll() {
+    for (const batch of this.batches.values()) {
+      this.parentGroup.remove(batch.mainMesh);
+      batch.mainMesh.dispose();
+      if (batch.outlineMesh) {
+        this.parentGroup.remove(batch.outlineMesh);
+        batch.outlineMesh.dispose();
+      }
+    }
+    this.batches.clear();
+  }
 }
 
 export class BuildingSystem {
@@ -380,15 +205,25 @@ export class BuildingSystem {
     this.placedGroup.name = 'PlacedBuildings';
     this.scene.add(this.placedGroup);
 
-    this.placed = []; // { uid, id, x, y, z, rotY, radius, mesh, starter }
+    this.instancedPool = new InstancedBatchManager(this.placedGroup);
+
+    this.placed = []; // { uid, id, tab, material, x, y, z, rotY, sx, sy, sz, radius, mesh, batchKey, instanceSlot, starter, def }
     this.nextUid = 1;
 
-    // Placement Mode State
+    // Modular Build Mode State
     this.active = false;
-    this.demolishMode = false;
-    this.selectedId = 'forge';
+    this.subMode = 'place'; // 'place' | 'demolish' | 'pipette'
+    this.activeTab = 'structure';
+    this.selectedId = 'brick_1x1';
+    this.selectedVariants = {
+      structure: 'stone',
+      roof: 'terracotta',
+      door: 'wood',
+      window: 'wood'
+    };
     this.gridSnap = true;
     this.rotationY = 0;
+    this.freeBuildMode = false; // Creative / Cost 0 toggle in Settings
 
     this.previewGroup = new THREE.Group();
     this.previewGroup.visible = false;
@@ -398,72 +233,107 @@ export class BuildingSystem {
     this.previewValid = false;
     this.previewReason = '';
     this.previewPos = new THREE.Vector3();
-    this.demolishTarget = null;
+    this.aimedTarget = null;
+    this._carWashCooldown = new Map();
 
-    this._buildHologramGrid();
-    this._buildDemolishIndicator();
-    this._setPreviewModel(this.selectedId);
+    this._buildHologramGridAndArrow();
+    this._buildTargetHighlightBox();
+    this._setPreviewModel(this.selectedId, this.getCurrentVariant());
     this.spawnStarterCampFurniture();
   }
 
+  get demolishMode() {
+    return this.subMode === 'demolish';
+  }
+
+  get pipetteMode() {
+    return this.subMode === 'pipette';
+  }
+
+  get demolishTarget() {
+    return this.subMode === 'demolish' ? this.aimedTarget : null;
+  }
+
   /**
-   * Spawns a cozy starter Workbench & Lampadaire at Base Camp so players can craft right away.
+   * Preserves cozy starter Workbench & Lampadaire at Base Camp so players can craft right away.
    */
   spawnStarterCampFurniture() {
     if (this.placed.length > 0) return;
-    this._instantiateBuilding('workbench', 4.5, -5.0, -Math.PI * 0.25, true);
-    this._instantiateBuilding('lamp', -3.5, -5.2, Math.PI * 0.2, true);
+    this._instantiateBuilding('workbench', 4.5, getTerrainHeight(4.5, -5.0), -5.0, -Math.PI * 0.25, 'default', true);
+    this._instantiateBuilding('lamp', -3.5, getTerrainHeight(-3.5, -5.2), -5.2, Math.PI * 0.2, 'default', true);
   }
 
-  _buildHologramGrid() {
+  _buildHologramGridAndArrow() {
     this.holoGridGroup = new THREE.Group();
     this.holoGridGroup.visible = false;
 
-    const gridSize = 14;
-    const divisions = 14;
-    const grid = new THREE.GridHelper(gridSize, divisions, 0x38bdf8, 0x0284c7);
-    grid.material.transparent = true;
-    grid.material.opacity = 0.65;
-    grid.position.y = 0.08;
-    this.holoGridGroup.add(grid);
+    // 1.0-step grid (bricks, foundations, roads)
+    this.gridCoarse = new THREE.GridHelper(12, 12, 0x38bdf8, 0x0284c7);
+    this.gridCoarse.material.transparent = true;
+    this.gridCoarse.material.opacity = 0.62;
+    this.gridCoarse.position.y = 0.06;
+    this.holoGridGroup.add(this.gridCoarse);
 
-    // Glowing translucent holographic disc/plane underneath
-    const planeGeo = new THREE.PlaneGeometry(gridSize, gridSize);
+    // 0.5-step fine grid (furniture, pillars, doors, details)
+    this.gridFine = new THREE.GridHelper(12, 24, 0x67e8f9, 0x0369a1);
+    this.gridFine.material.transparent = true;
+    this.gridFine.material.opacity = 0.55;
+    this.gridFine.position.y = 0.06;
+    this.gridFine.visible = false;
+    this.holoGridGroup.add(this.gridFine);
+
+    const planeGeo = new THREE.PlaneGeometry(12, 12);
     planeGeo.rotateX(-Math.PI / 2);
     const planeMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.11,
+      opacity: 0.1,
       side: THREE.DoubleSide,
       depthWrite: false
     });
     const plane = new THREE.Mesh(planeGeo, planeMat);
-    plane.position.y = 0.05;
+    plane.position.y = 0.04;
     this.holoGridGroup.add(plane);
-
     this.scene.add(this.holoGridGroup);
-  }
 
-  _buildDemolishIndicator() {
-    const ringGeo = new THREE.RingGeometry(1.1, 1.45, 24);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
+    // Crisp 3D Directional Arrow attached to previewGroup indicating front facing (+Z)
+    this.dirArrowGroup = new THREE.Group();
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
       transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide
+      opacity: 0.92,
+      depthWrite: false
     });
-    this.demolishRing = new THREE.Mesh(ringGeo, ringMat);
-    this.demolishRing.visible = false;
-    this.scene.add(this.demolishRing);
+    this.dirArrowMat = arrowMat;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.45), arrowMat);
+    shaft.position.set(0, 0.12, 0.25);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 4), arrowMat);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.set(0, 0.12, 0.64);
+    this.dirArrowGroup.add(shaft, tip);
+    this.previewGroup.add(this.dirArrowGroup);
   }
 
-  _setPreviewModel(typeId) {
+  _buildTargetHighlightBox() {
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const edges = new THREE.EdgesGeometry(geo);
+    this.highlightEdgeMat = new THREE.LineBasicMaterial({ color: 0xef4444 });
+    this.highlightBox = new THREE.LineSegments(edges, this.highlightEdgeMat);
+    this.highlightBox.visible = false;
+    this.scene.add(this.highlightBox);
+  }
+
+  getCurrentVariant(id = this.selectedId) {
+    const def = getBuildingDef(id);
+    if (!def || def.materialMode === 'none') return 'default';
+    return this.selectedVariants[def.materialMode] || def.defaultVariant || 'default';
+  }
+
+  _setPreviewModel(typeId, variant) {
     if (this.previewMesh) {
       this.previewGroup.remove(this.previewMesh);
     }
-    const model = createBuildingMesh(typeId);
-    // Replace all child materials with translucent glowing hologram material (blue/red updated per frame)
+    const model = createBuildingMesh(typeId, variant);
     this.holoFillMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
@@ -490,35 +360,76 @@ export class BuildingSystem {
 
     this.previewMesh = model;
     this.previewGroup.add(model);
+
+    // Place directional arrow cleanly in front of object footprint
+    const def = getBuildingDef(typeId);
+    if (def && this.dirArrowGroup) {
+      this.dirArrowGroup.position.set(0, 0.06, def.size[2] * 0.5 + 0.12);
+    }
   }
 
   setActive(active) {
     this.active = active;
-    this.previewGroup.visible = active && !this.demolishMode;
-    this.holoGridGroup.visible = active && !this.demolishMode;
     if (!active) {
-      this.demolishMode = false;
-      this.demolishRing.visible = false;
+      this.subMode = 'place';
+      this.previewGroup.visible = false;
+      this.holoGridGroup.visible = false;
+      this.highlightBox.visible = false;
+    } else {
+      this._setPreviewModel(this.selectedId, this.getCurrentVariant());
     }
+  }
+
+  setSubMode(mode) {
+    this.subMode = mode;
+    const isPlace = this.active && mode === 'place';
+    this.previewGroup.visible = isPlace;
+    this.holoGridGroup.visible = isPlace;
+    if (isPlace) this.highlightBox.visible = false;
   }
 
   setDemolishMode(enabled) {
-    this.demolishMode = enabled;
-    this.previewGroup.visible = this.active && !enabled;
-    this.holoGridGroup.visible = this.active && !enabled;
-    if (!enabled) this.demolishRing.visible = false;
+    this.setSubMode(enabled ? 'demolish' : 'place');
   }
 
-  selectBuilding(id) {
-    if (!getBuildingDef(id)) return;
+  setPipetteMode(enabled) {
+    this.setSubMode(enabled ? 'pipette' : 'place');
+  }
+
+  setFreeBuildMode(enabled) {
+    this.freeBuildMode = Boolean(enabled);
+  }
+
+  setActiveTab(tabId) {
+    this.activeTab = tabId;
+    const items = getBuildingsByTab(tabId);
+    if (items.length > 0 && !items.some((b) => b.id === this.selectedId)) {
+      this.selectBuilding(items[0].id);
+    }
+  }
+
+  selectBuilding(id, variantOverride = null) {
+    const def = getBuildingDef(id);
+    if (!def) return;
     this.selectedId = id;
-    this.demolishMode = false;
-    this._setPreviewModel(id);
+    this.activeTab = def.tab;
+    if (variantOverride && def.materialMode !== 'none') {
+      this.selectedVariants[def.materialMode] = variantOverride;
+    }
+    this.subMode = 'place';
+    this._setPreviewModel(id, this.getCurrentVariant(id));
     if (this.active) {
       this.previewGroup.visible = true;
       this.holoGridGroup.visible = true;
-      this.demolishRing.visible = false;
+      this.highlightBox.visible = false;
     }
+  }
+
+  selectVariant(variantId) {
+    const def = getBuildingDef(this.selectedId);
+    if (!def || def.materialMode === 'none') return;
+    this.selectedVariants[def.materialMode] = variantId;
+    this._setPreviewModel(this.selectedId, variantId);
   }
 
   toggleGridSnap() {
@@ -526,80 +437,218 @@ export class BuildingSystem {
     return this.gridSnap;
   }
 
+  /**
+   * Rotates preview cleanly by 90° (Math.PI / 2) for exact brick/road/roof alignment.
+   */
   rotatePreview() {
-    this.rotationY = (this.rotationY + Math.PI / 4) % (Math.PI * 2);
+    const step = Math.PI / 2;
+    this.rotationY = Math.round(((this.rotationY + step) % (Math.PI * 2)) / step) * step;
+    if (this.rotationY >= Math.PI * 1.99) this.rotationY = 0;
+  }
+
+  _getRotatedHalfExtents(sx, sz, rotY) {
+    const c = Math.abs(Math.cos(rotY));
+    const s = Math.abs(Math.sin(rotY));
+    return {
+      hx: (sx * c + sz * s) * 0.5,
+      hz: (sx * s + sz * c) * 0.5
+    };
   }
 
   /**
-   * Updates hologram position, slope/collision check, and valid (blue) vs invalid (red) tint.
+   * Computes smart snapping support elevation when stacking blocks, floors, roofs, or furniture.
    */
-  update(player, chunkManager, vehicleManager, elapsed, nightFactor) {
-    // Update night intensity of lamps & forge lights
-    for (const item of this.placed) {
-      const light = item.mesh.userData.dynamicLight;
-      if (light) {
-        const baseIntensity = item.id === 'lamp' ? 1.4 + nightFactor * 3.8 : 1.5 + nightFactor * 1.8;
-        light.intensity = baseIntensity + Math.sin(elapsed * 6 + item.uid) * 0.18;
+  _getPlacementElevation(def, x, z, playerY) {
+    const groundY = getTerrainHeight(x, z);
+
+    // Flush road / sidewalk / drain tiles align cleanly with adjacent road neighbors
+    if (def.groundFlush) {
+      for (const b of this.placed) {
+        if (!b.def.groundFlush) continue;
+        const d = Math.hypot(b.x - x, b.z - z);
+        if (d > 0.2 && d <= 2.6 && Math.abs(b.y - groundY) < 0.4) {
+          return b.y;
+        }
+      }
+      return groundY;
+    }
+
+    let bestY = groundY;
+    const { hx, hz } = this._getRotatedHalfExtents(def.size[0], def.size[2], this.rotationY);
+    const probeMargin = 0.08;
+
+    for (const b of this.placed) {
+      if (!b.def.stackable && !b.def.walkable) continue;
+      const bExt = this._getRotatedHalfExtents(b.sx, b.sz, b.rotY);
+      const overlapX = Math.abs(x - b.x) < hx + bExt.hx - probeMargin;
+      const overlapZ = Math.abs(z - b.z) < hz + bExt.hz - probeMargin;
+      if (!overlapX || !overlapZ) continue;
+
+      const topY = b.y + b.sy;
+      // Allow stacking up to +3.6m above current player elevation (easy multi-story + roof building!)
+      if (topY > bestY && topY <= playerY + 3.6) {
+        bestY = topY;
       }
     }
 
+    if (def.wallOffsetY) {
+      return bestY + def.wallOffsetY;
+    }
+    return bestY;
+  }
+
+  /**
+   * Finds the nearest placed block in front of the player for Demolish or Pipette.
+   */
+  _findAimedObject(player, allowStarter = false) {
+    const fwd = player.getForwardVector();
+    const aimX = player.position.x + fwd.x * 3.2;
+    const aimZ = player.position.z + fwd.z * 3.2;
+    const aimY = player.position.y + 1.0;
+
+    let best = null;
+    let bestScore = 5.4;
+    for (const b of this.placed) {
+      if (!allowStarter && b.starter) continue;
+      const d = Math.hypot(b.x - aimX, b.z - aimZ) + Math.abs(b.y + b.sy * 0.5 - aimY) * 0.35;
+      if (d < bestScore) {
+        bestScore = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Updates hologram preview, directional arrow, traffic lights, doors, car-wash rollers,
+   * fireplaces, flags, and streetlamp night lighting.
+   */
+  update(player, chunkManager, vehicleManager, elapsed, nightFactor, dt = 0.016, onCarWashClean = null) {
+    // 1. Live world animations on placed structures
+    const trafficPhase = elapsed % 14; // 0..6 Green, 6..8 Orange, 8..14 Red
+    const isGreen = trafficPhase < 6;
+    const isYellow = trafficPhase >= 6 && trafficPhase < 8;
+    const isRed = trafficPhase >= 8;
+
+    for (const item of this.placed) {
+      const m = item.mesh;
+      if (!m) continue;
+
+      // Night lamps & warm lights
+      const light = m.userData.dynamicLight;
+      if (light) {
+        if (item.def.isLamp) {
+          light.intensity = 0.35 + nightFactor * 4.0;
+        } else {
+          light.intensity = 1.6 + nightFactor * 1.6 + Math.sin(elapsed * 7 + item.uid) * 0.2;
+        }
+      }
+
+      // Animated fireplace / bread oven / stove / forge flame flicker
+      if (m.userData.flameMesh) {
+        const fl = 1 + Math.sin(elapsed * 11 + item.uid) * 0.14;
+        m.userData.flameMesh.scale.y = (item.id === 'fireplace' ? 1.35 : 1.0) * fl;
+      }
+
+      // Functional Traffic Light cycle (Green -> Orange -> Red)
+      if (item.def.trafficLight && m.userData.redLens) {
+        m.userData.greenLens.material.color.setHex(isGreen ? 0x22c55e : 0x10331d);
+        m.userData.yellowLens.material.color.setHex(isYellow ? 0xf59e0b : 0x452d07);
+        m.userData.redLens.material.color.setHex(isRed ? 0xef4444 : 0x421010);
+      }
+
+      // Smoothly swinging interactive Door
+      if (m.userData.doorPivot) {
+        const targetAng = m.userData.doorOpen ? Math.PI * 0.48 : 0;
+        m.userData.doorAngle += (targetAng - m.userData.doorAngle) * Math.min(1, dt * 10);
+        m.userData.doorPivot.rotation.y = m.userData.doorAngle;
+      }
+
+      // Gentle Town Hall Flag wind wave
+      if (m.userData.flagPivot) {
+        m.userData.flagPivot.rotation.y = Math.sin(elapsed * 3.2 + item.uid) * 0.22;
+      }
+
+      // Automatic Car Wash rotating blue brush rollers + cleaning vehicles passing underneath!
+      if (item.def.carWash && m.userData.rollers) {
+        for (const r of m.userData.rollers) {
+          if (r.userData.axis === 'y') r.rotation.y += dt * 6.5;
+          else r.rotation.x += dt * 6.5;
+        }
+        if (vehicleManager) {
+          for (const veh of vehicleManager.vehicles) {
+            if (!veh.unlocked) continue;
+            const dist = Math.hypot(veh.position.x - item.x, veh.position.z - item.z);
+            if (dist < 2.2) {
+              const last = this._carWashCooldown.get(veh.id) || 0;
+              if (elapsed - last > 3.5) {
+                this._carWashCooldown.set(veh.id, elapsed);
+                if (typeof veh.applyCarWashClean === 'function') {
+                  veh.applyCarWashClean();
+                }
+                if (onCarWashClean) {
+                  onCarWashClean(veh, new THREE.Vector3(item.x, item.y + 1.8, item.z));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Active Build Mode Preview / Pipette / Demolish Highlight
     if (!this.active || player.mountedVehicle) {
       this.previewGroup.visible = false;
       this.holoGridGroup.visible = false;
-      this.demolishRing.visible = false;
+      this.highlightBox.visible = false;
       return;
     }
 
-    const fwd = player.getForwardVector();
-
-    if (this.demolishMode) {
+    if (this.subMode === 'demolish' || this.subMode === 'pipette') {
       this.previewGroup.visible = false;
       this.holoGridGroup.visible = false;
-      // Find nearest non-starter building in front of player
-      const targetX = player.position.x + fwd.x * 3.2;
-      const targetZ = player.position.z + fwd.z * 3.2;
-      let nearest = null;
-      let bestD = 5.2;
-      for (const b of this.placed) {
-        if (b.starter) continue;
-        const d = Math.hypot(b.x - targetX, b.z - targetZ);
-        if (d < bestD) {
-          bestD = d;
-          nearest = b;
-        }
-      }
-      this.demolishTarget = nearest;
-      if (nearest) {
-        this.demolishRing.visible = true;
-        this.demolishRing.position.set(nearest.x, nearest.y + 0.14, nearest.z);
-        this.demolishRing.scale.setScalar(Math.max(1, nearest.radius * 0.9));
+      const target = this._findAimedObject(player, this.subMode === 'pipette');
+      this.aimedTarget = target;
+      if (target) {
+        this.highlightBox.visible = true;
+        this.highlightBox.position.set(target.x, target.y + target.sy * 0.5, target.z);
+        this.highlightBox.rotation.set(0, target.rotY, 0);
+        this.highlightBox.scale.set(target.sx + 0.14, target.sy + 0.14, target.sz + 0.14);
+        this.highlightEdgeMat.color.setHex(this.subMode === 'pipette' ? 0x38bdf8 : 0xef4444);
       } else {
-        this.demolishRing.visible = false;
+        this.highlightBox.visible = false;
       }
       return;
     }
 
+    this.highlightBox.visible = false;
     const def = getBuildingDef(this.selectedId);
-    const placeDist = def.category === 'batiment' ? 5.6 : 3.4;
+    const fwd = player.getForwardVector();
+    const maxSpan = Math.max(def.size[0], def.size[2]);
+    const placeDist = Math.max(3.0, Math.min(6.2, maxSpan * 0.9 + 2.1));
+
     let tx = player.position.x + fwd.x * placeDist;
     let tz = player.position.z + fwd.z * placeDist;
 
     if (this.gridSnap) {
-      tx = Math.round(tx);
-      tz = Math.round(tz);
+      const step = def.snapStep || 1.0;
+      tx = Math.round(tx / step) * step;
+      tz = Math.round(tz / step) * step;
     }
 
-    const ty = getTerrainHeight(tx, tz);
+    const ty = this._getPlacementElevation(def, tx, tz, player.position.y);
     this.previewPos.set(tx, ty, tz);
 
     this.previewGroup.visible = true;
-    this.previewGroup.position.set(tx, ty + Math.sin(elapsed * 4) * 0.03, tz);
+    this.previewGroup.position.set(tx, ty + Math.sin(elapsed * 4.5) * 0.015, tz);
     this.previewGroup.rotation.y = this.rotationY;
 
     this.holoGridGroup.visible = true;
     this.holoGridGroup.position.set(Math.round(tx), ty, Math.round(tz));
+    const useFine = this.gridSnap && (def.snapStep || 1.0) <= 0.5;
+    this.gridCoarse.visible = !useFine;
+    this.gridFine.visible = useFine;
 
-    // Validate placement: flat ground, outside quarry pit, no collisions, sufficient resources
     const validation = this._validatePlacement(def, tx, ty, tz, player, chunkManager, vehicleManager);
     this.previewValid = validation.valid;
     this.previewReason = validation.reason;
@@ -607,136 +656,400 @@ export class BuildingSystem {
     if (validation.valid) {
       this.holoFillMat.color.setHex(0x38bdf8);
       this.holoEdgeMat.color.setHex(0x93e5ff);
+      this.dirArrowMat.color.setHex(0xfde047);
     } else {
       this.holoFillMat.color.setHex(0xef4444);
       this.holoEdgeMat.color.setHex(0xfca5a5);
+      this.dirArrowMat.color.setHex(0xfca5a5);
     }
   }
 
   _validatePlacement(def, x, y, z, player, chunkManager, vehicleManager) {
-    // 1. Disallow building inside the deep open-pit quarry crater
     if (isInQuarryPit(x, z)) {
       return { valid: false, reason: 'Impossible dans la carrière' };
     }
 
-    // 2. Check terrain flatness across footprint corners
-    const halfX = def.sizeX * 0.5;
-    const halfZ = def.sizeZ * 0.5;
-    const samples = [
-      getTerrainHeight(x - halfX, z - halfZ),
-      getTerrainHeight(x + halfX, z - halfZ),
-      getTerrainHeight(x - halfX, z + halfZ),
-      getTerrainHeight(x + halfX, z + halfZ)
-    ];
-    let minH = y;
-    let maxH = y;
-    for (const sh of samples) {
-      if (sh < minH) minH = sh;
-      if (sh > maxH) maxH = sh;
-    }
-    if (maxH - minH > 0.85) {
-      return { valid: false, reason: 'Terrain trop pentu' };
-    }
+    const { hx, hz } = this._getRotatedHalfExtents(def.size[0], def.size[2], this.rotationY);
+    const sy = def.size[1];
 
-    // 3. Check overlap with player
-    if (Math.hypot(x - player.position.x, z - player.position.z) < def.radius + player.radius * 0.9) {
-      return { valid: false, reason: 'Trop proche du joueur' };
-    }
-
-    // 4. Check overlap with vehicles
-    if (vehicleManager.hasVehicleAt(x, z, def.radius)) {
-      return { valid: false, reason: 'Collision avec un véhicule' };
-    }
-
-    // 5. Check overlap with existing placed buildings
-    for (const b of this.placed) {
-      if (Math.hypot(x - b.x, z - b.z) < def.radius + b.radius - 0.15) {
-        return { valid: false, reason: 'Collision avec un bâtiment' };
+    // Slope check when placing directly on natural ground (relaxed for heavy Foundations!)
+    const groundY = getTerrainHeight(x, z);
+    const onNaturalGround = Math.abs(y - groundY) < 0.35;
+    if (onNaturalGround && !def.wallOffsetY) {
+      const samples = [
+        getTerrainHeight(x - hx, z - hz),
+        getTerrainHeight(x + hx, z - hz),
+        getTerrainHeight(x - hx, z + hz),
+        getTerrainHeight(x + hx, z + hz)
+      ];
+      let minH = groundY;
+      let maxH = groundY;
+      for (const sh of samples) {
+        if (sh < minH) minH = sh;
+        if (sh > maxH) maxH = sh;
+      }
+      const maxAllowedSlope = def.allowSlope ? 2.4 : def.groundFlush ? 1.05 : 0.95;
+      if (maxH - minH > maxAllowedSlope) {
+        return { valid: false, reason: 'Terrain trop pentu (utilise une Fondation)' };
       }
     }
 
-    // 6. Check overlap with trees / ore blocks
-    if (chunkManager.hasObstacleAt(x, z, def.radius)) {
+    // Prevent spawning solid blocks directly on top of the player's body
+    if (!def.noSolidBlock && !def.walkable) {
+      const overlapPX = Math.abs(x - player.position.x) < hx + player.radius * 0.7;
+      const overlapPZ = Math.abs(z - player.position.z) < hz + player.radius * 0.7;
+      const overlapPY = y < player.position.y + 1.6 && y + sy > player.position.y + 0.1;
+      if (overlapPX && overlapPZ && overlapPY) {
+        return { valid: false, reason: 'Trop proche du joueur' };
+      }
+    }
+
+    // Vehicles overlap check (allow ground roads & drive-through canopies/car washes!)
+    if (!def.noSolidBlock && vehicleManager.hasVehicleAt(x, z, Math.max(hx, hz) * 0.85)) {
+      return { valid: false, reason: 'Collision avec un véhicule' };
+    }
+
+    // 3D AABB overlap check against existing placed structures (allowing flush side-by-side & vertical stacking!)
+    const eps = 0.08;
+    for (const b of this.placed) {
+      // Allow placing furniture/props inside drive-through canopy / drain spaces
+      if (def.groundFlush && !b.def.groundFlush) continue;
+      if (b.def.groundFlush && !def.groundFlush) continue;
+      if (b.id === 'gas_canopy' || def.id === 'gas_canopy') continue;
+
+      const bExt = this._getRotatedHalfExtents(b.sx, b.sz, b.rotY);
+      const ovX = Math.abs(x - b.x) < hx + bExt.hx - eps;
+      const ovZ = Math.abs(z - b.z) < hz + bExt.hz - eps;
+      const ovY = y < b.y + b.sy - eps && y + sy > b.y + eps;
+      if (ovX && ovZ && ovY) {
+        return { valid: false, reason: 'Collision avec un élément existant' };
+      }
+    }
+
+    // Natural trees / quarry blocks obstacle check
+    if (onNaturalGround && chunkManager.hasObstacleAt(x, z, Math.max(hx, hz) * 0.85)) {
       return { valid: false, reason: 'Obstacle naturel sur la zone' };
     }
 
-    // 7. Check resources
-    const nearbyVeh = vehicleManager.getNearestVehicle(player.position, 14, false);
-    if (!player.hasResources(def.cost, nearbyVeh)) {
-      return { valid: false, reason: 'Ressources insuffisantes' };
+    // Resource check (bypassed cleanly in Free Build Mode: Coût 0!)
+    if (!this.freeBuildMode) {
+      const nearbyVeh = vehicleManager.getNearestVehicle(player.position, 14, false);
+      if (!player.hasResources(def.cost, nearbyVeh)) {
+        return { valid: false, reason: 'Ressources insuffisantes (ou active Build Libre)' };
+      }
     }
 
     return { valid: true, reason: 'Placement valide' };
   }
 
   /**
-   * Attempts to place the currently previewed building/furniture (or demolish target).
+   * Executes Place, Demolish (100% refund), or Pipette (copy element & material).
    */
   confirmAction(player, vehicleManager) {
     if (!this.active) return { ok: false };
 
-    if (this.demolishMode) {
-      if (!this.demolishTarget) return { ok: false, message: 'Vise un bâtiment à retirer' };
-      const target = this.demolishTarget;
-      const def = getBuildingDef(target.id);
-      this.placedGroup.remove(target.mesh);
-      this.placed = this.placed.filter((b) => b.uid !== target.uid);
-      if (def) {
-        player.refundResources(def.cost);
-        if (target.id === 'chest') {
-          this.syncChestCapacityBonus(player);
-        }
-      }
-      this.demolishTarget = null;
-      return { ok: true, action: 'demolish', name: def ? def.name : 'Structure' };
+    if (this.subMode === 'pipette') {
+      if (!this.aimedTarget) return { ok: false, message: 'Vise un bloc ou meuble à copier' };
+      const t = this.aimedTarget;
+      this.selectBuilding(t.id, t.material);
+      this.rotationY = t.rotY;
+      return { ok: true, action: 'pipette', def: t.def, material: t.material };
     }
 
+    if (this.subMode === 'demolish') {
+      if (!this.aimedTarget) return { ok: false, message: 'Vise un élément à supprimer' };
+      const target = this.aimedTarget;
+      const def = target.def;
+      if (target.batchKey) {
+        this.instancedPool.remove(target);
+      } else if (target.mesh) {
+        this.placedGroup.remove(target.mesh);
+      }
+      this.placed = this.placed.filter((b) => b.uid !== target.uid);
+
+      if (def && !this.freeBuildMode) {
+        player.refundResources(def.cost);
+      }
+      if (target.id === 'chest') {
+        this.syncChestCapacityBonus(player);
+      }
+      this.aimedTarget = null;
+      return { ok: true, action: 'demolish', name: def ? def.name : 'Élément' };
+    }
+
+    // Place mode
     if (!this.previewValid) {
       return { ok: false, message: this.previewReason || 'Placement invalide' };
     }
 
     const def = getBuildingDef(this.selectedId);
-    const nearbyVeh = vehicleManager.getNearestVehicle(player.position, 14, false);
-    if (!player.consumeResources(def.cost, nearbyVeh)) {
-      return { ok: false, message: 'Ressources insuffisantes' };
+    const variant = this.getCurrentVariant(def.id);
+
+    if (!this.freeBuildMode) {
+      const nearbyVeh = vehicleManager.getNearestVehicle(player.position, 14, false);
+      if (!player.consumeResources(def.cost, nearbyVeh)) {
+        return { ok: false, message: 'Ressources insuffisantes' };
+      }
     }
 
-    const placedItem = this._instantiateBuilding(
+    const item = this._instantiateBuilding(
       def.id,
       this.previewPos.x,
+      this.previewPos.y,
       this.previewPos.z,
       this.rotationY,
+      variant,
       false
     );
     if (def.id === 'chest') {
       this.syncChestCapacityBonus(player);
     }
-    return { ok: true, action: 'place', item: placedItem, def };
+    return { ok: true, action: 'place', item, def };
   }
 
-  _instantiateBuilding(id, x, z, rotY, starter = false) {
+  _instantiateBuilding(id, x, y, z, rotY, material = 'default', starter = false) {
     const def = getBuildingDef(id);
     if (!def) return null;
-    const y = getTerrainHeight(x, z);
-    const mesh = createBuildingMesh(id);
-    mesh.position.set(x, y, z);
-    mesh.rotation.y = rotY;
-    this.placedGroup.add(mesh);
+
+    const resolvedMat =
+      material && material !== 'default'
+        ? material
+        : def.defaultVariant || 'default';
+    const [sx, sy, sz] = def.size;
 
     const record = {
       uid: this.nextUid++,
       id,
+      tab: def.tab,
+      material: resolvedMat,
       x,
-      y,
+      y: typeof y === 'number' ? y : getTerrainHeight(x, z),
       z,
-      rotY,
-      radius: def.radius,
-      mesh,
-      starter
+      rotY: rotY || 0,
+      sx,
+      sy,
+      sz,
+      radius: Math.max(sx, sz) * 0.5,
+      mesh: null,
+      batchKey: null,
+      instanceSlot: null,
+      starter,
+      def
     };
+
+    if (def.instanced) {
+      this.instancedPool.add(record);
+    } else {
+      const mesh = createBuildingMesh(id, resolvedMat);
+      mesh.position.set(record.x, record.y, record.z);
+      mesh.rotation.y = record.rotY;
+      this.placedGroup.add(mesh);
+      record.mesh = mesh;
+    }
+
     this.placed.push(record);
     return record;
   }
+
+  // --- Walkable Surfaces, Stairs, Climbable Ladders & Collisions ---
+
+  /**
+   * Returns the highest walkable floor height at (x, z) reachable from currentY
+   * (supports Foundations, Bricks, Slabs, Roads, Sidewalks, and smooth Stairs!).
+   */
+  getWalkableFloorHeight(x, z, currentY) {
+    let bestY = getTerrainHeight(x, z);
+
+    for (const b of this.placed) {
+      if (!b.def.walkable) continue;
+      // Transform (x, z) into block's local space to check exact rotated footprint
+      const dx = x - b.x;
+      const dz = z - b.z;
+      const cosR = Math.cos(-b.rotY);
+      const sinR = Math.sin(-b.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+
+      if (Math.abs(lx) > b.sx * 0.5 + 0.12 || Math.abs(lz) > b.sz * 0.5 + 0.12) continue;
+
+      let surfaceY = b.y + b.sy;
+      if (b.def.isStairs) {
+        // Ascends smoothly from front (+sz/2 -> 0) to back (-sz/2 -> sy)
+        const progress = Math.max(0, Math.min(1, (b.sz * 0.5 - lz) / b.sz));
+        surfaceY = b.y + progress * b.sy;
+      }
+
+      if (surfaceY <= currentY + 0.65 && surfaceY > bestY) {
+        bestY = surfaceY;
+      }
+    }
+    return bestY;
+  }
+
+  /**
+   * Automatically climbs vertical wall ladders when the pioneer presses forward into one.
+   */
+  tryClimbLadder(player, moveInput, dt) {
+    if (player.mountedVehicle || moveInput.y <= 0.18) return false;
+    for (const b of this.placed) {
+      if (!b.def.climbable) continue;
+      const d = Math.hypot(player.position.x - b.x, player.position.z - b.z);
+      if (d < 0.92 && player.position.y >= b.y - 0.5 && player.position.y < b.y + b.sy + 0.1) {
+        player.position.y = Math.min(b.y + b.sy + 0.08, player.position.y + 4.2 * dt);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Precise oriented-box collision resolution for Player and Vehicles.
+   * Allows driving/walking smoothly over roads, foundations, stairs, and through open doors & car washes.
+   */
+  resolveCollisions(pos, entityRadius, entityY = pos.y) {
+    for (const b of this.placed) {
+      if (b.def.noSolidBlock) continue;
+      // Open interactive doors allow walking straight through!
+      if (b.mesh?.userData?.doorOpen) continue;
+      // Allow walking on top of foundations/bricks/slabs/stairs without horizontal pushback
+      if (b.def.walkable && entityY >= b.y + b.sy - 0.52) continue;
+      if (b.def.isStairs && entityY >= b.y - 0.25) continue;
+      // Vertical bounds check (skip blocks completely above head or below feet)
+      if (entityY > b.y + b.sy - 0.1 || entityY + 1.65 < b.y + 0.05) continue;
+
+      const dx = pos.x - b.x;
+      const dz = pos.z - b.z;
+      const cosR = Math.cos(-b.rotY);
+      const sinR = Math.sin(-b.rotY);
+      const lx = dx * cosR - dz * sinR;
+      const lz = dx * sinR + dz * cosR;
+
+      const hx = b.sx * 0.5;
+      const hz = b.sz * 0.5;
+      const clampedX = Math.max(-hx, Math.min(hx, lx));
+      const clampedZ = Math.max(-hz, Math.min(hz, lz));
+
+      const diffX = lx - clampedX;
+      const diffZ = lz - clampedZ;
+      const distSq = diffX * diffX + diffZ * diffZ;
+
+      if (distSq < entityRadius * entityRadius) {
+        let pushLx = 0;
+        let pushLz = 0;
+        if (distSq > 0.00001) {
+          const dist = Math.sqrt(distSq);
+          const overlap = entityRadius - dist;
+          pushLx = (diffX / dist) * overlap;
+          pushLz = (diffZ / dist) * overlap;
+        } else {
+          // Inside box: push out along shallowest axis
+          const penX = hx - Math.abs(lx) + entityRadius;
+          const penZ = hz - Math.abs(lz) + entityRadius;
+          if (penX < penZ) pushLx = lx >= 0 ? penX : -penX;
+          else pushLz = lz >= 0 ? penZ : -penZ;
+        }
+        // Rotate push vector back to world space
+        const cosW = Math.cos(b.rotY);
+        const sinW = Math.sin(b.rotY);
+        pos.x += pushLx * cosW - pushLz * sinW;
+        pos.z += pushLx * sinW + pushLz * cosW;
+      }
+    }
+  }
+
+  // --- Interactive Props (Doors, Double Bed, Gas Pump, Guild Noticeboard) ---
+
+  getNearbyInteractive(pos, isDriving = false) {
+    let best = null;
+    let bestDist = isDriving ? 5.6 : 3.2;
+
+    for (const b of this.placed) {
+      const kind = b.def.interactive;
+      if (!kind) continue;
+      if (isDriving && kind !== 'gas') continue;
+
+      const d = Math.hypot(b.x - pos.x, b.z - pos.z);
+      const dy = Math.abs(b.y - pos.y);
+      if (d < bestDist && dy < 2.6) {
+        bestDist = d;
+        best = b;
+      }
+    }
+
+    if (!best) return null;
+    const kind = best.def.interactive;
+    let label = 'Interagir';
+    let icon = '✨';
+    if (kind === 'door') {
+      const isOpen = Boolean(best.mesh?.userData?.doorOpen);
+      icon = '🚪';
+      label = isOpen ? 'Fermer' : 'Ouvrir';
+    } else if (kind === 'bed') {
+      icon = '🛏️';
+      label = 'Dormir';
+    } else if (kind === 'gas') {
+      icon = '⛽';
+      label = 'Plein Turbo';
+    } else if (kind === 'board') {
+      icon = '📋';
+      label = 'Guilde';
+    }
+    return { item: best, kind, icon, label };
+  }
+
+  triggerInteraction(interactive, { player, vehicleManager, setDayTime }) {
+    if (!interactive || !interactive.item) return null;
+    const item = interactive.item;
+
+    if (interactive.kind === 'door' && item.mesh) {
+      item.mesh.userData.doorOpen = !item.mesh.userData.doorOpen;
+      return {
+        type: 'door',
+        message: item.mesh.userData.doorOpen ? 'Porte ouverte 🚪' : 'Porte fermée 🚪'
+      };
+    }
+
+    if (interactive.kind === 'bed') {
+      if (setDayTime) setDayTime(0.25);
+      return {
+        type: 'bed',
+        message: 'Bonne nuit ! Tu te réveilles au petit matin ☀️'
+      };
+    }
+
+    if (interactive.kind === 'gas') {
+      const veh =
+        player.mountedVehicle ||
+        vehicleManager.getNearestVehicle(new THREE.Vector3(item.x, item.y, item.z), 8.5, false);
+      if (!veh) {
+        return {
+          type: 'warn',
+          message: 'Gare la Charrette ou le 4x4 près de la pompe pour le boost Turbo !'
+        };
+      }
+      if (typeof veh.applyFuelBoost === 'function') {
+        veh.applyFuelBoost(45);
+      }
+      return {
+        type: 'gas',
+        message: `Plein fait sur ${veh.name} ! Boost Turbo +28% pendant 45s ⛽⚡`
+      };
+    }
+
+    if (interactive.kind === 'board') {
+      const total = this.placed.length;
+      const shops = this.placed.filter((b) => b.tab === 'shops').length;
+      const furn = this.placed.filter((b) => b.tab === 'furniture').length;
+      return {
+        type: 'board',
+        message: `🏛️ Village VoxelGuild : ${total} blocs posés • ${furn} meubles • ${shops} équipements pro`
+      };
+    }
+
+    return null;
+  }
+
+  // --- Guild Progression Helpers (100% backward compatible!) ---
 
   syncChestCapacityBonus(player) {
     const chests = this.placed.filter((b) => b.id === 'chest').length;
@@ -747,9 +1060,6 @@ export class BuildingSystem {
     return this.placed.some((b) => b.id === 'forge' || b.id === 'anvil');
   }
 
-  /**
-   * Checks if player is standing near a Workbench, Anvil, or Atelier / Forge.
-   */
   getNearbyStation(pos) {
     const hasForgeWorld = this.hasForgeBuilt();
     let closest = null;
@@ -765,49 +1075,55 @@ export class BuildingSystem {
     if (!closest) {
       return { near: false, hasForgeAccess: hasForgeWorld, stationName: null };
     }
-    const def = getBuildingDef(closest.id);
     return {
       near: true,
       hasForgeAccess: hasForgeWorld || closest.id === 'forge' || closest.id === 'anvil',
-      stationName: def ? def.name : 'Atelier'
+      stationName: closest.def ? closest.def.name : 'Atelier'
     };
   }
 
-  resolveCollisions(pos, entityRadius) {
-    for (const b of this.placed) {
-      const dx = pos.x - b.x;
-      const dz = pos.z - b.z;
-      const minD = entityRadius + b.radius * 0.85;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < minD * minD && dSq > 0.0001) {
-        const d = Math.sqrt(dSq);
-        const push = minD - d;
-        pos.x += (dx / d) * push;
-        pos.z += (dz / d) * push;
-      }
-    }
+  getStats() {
+    return {
+      total: this.placed.length,
+      instancedBatches: this.instancedPool.batches.size
+    };
   }
+
+  // --- Complete SaveManager Persistence (x, y, z, rotY, category, material) ---
 
   serialize() {
     return this.placed.map((b) => ({
       id: b.id,
-      x: b.x,
-      z: b.z,
-      rotY: b.rotY,
+      tab: b.tab,
+      material: b.material,
+      x: Number(b.x.toFixed(3)),
+      y: Number(b.y.toFixed(3)),
+      z: Number(b.z.toFixed(3)),
+      rotY: Number(b.rotY.toFixed(4)),
       starter: Boolean(b.starter)
     }));
   }
 
   deserialize(list, player) {
+    this.instancedPool.clearAll();
     for (const b of this.placed) {
-      this.placedGroup.remove(b.mesh);
+      if (b.mesh) this.placedGroup.remove(b.mesh);
     }
     this.placed = [];
     this.nextUid = 1;
 
     if (Array.isArray(list) && list.length > 0) {
       for (const item of list) {
-        this._instantiateBuilding(item.id, item.x, item.z, item.rotY || 0, Boolean(item.starter));
+        const y = typeof item.y === 'number' ? item.y : getTerrainHeight(item.x, item.z);
+        this._instantiateBuilding(
+          item.id,
+          item.x,
+          y,
+          item.z,
+          item.rotY || 0,
+          item.material || 'default',
+          Boolean(item.starter)
+        );
       }
     } else {
       this.spawnStarterCampFurniture();

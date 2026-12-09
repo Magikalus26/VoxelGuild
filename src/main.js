@@ -50,6 +50,7 @@ class VoxelGuildGame {
     this.sound = new SoundFX();
     this.saveManager = new SaveManager();
     this.cameraMode = this.saveManager.loadCameraMode();
+    const savedFreeBuild = this.saveManager.loadFreeBuildMode();
 
     this._initRendererAndScene();
     this._initLightingAndSky();
@@ -63,6 +64,7 @@ class VoxelGuildGame {
     this.player.attachCamera(this.camera);
     this.vehicleManager = new VehicleManager(this.scene);
     this.buildingSystem = new BuildingSystem(this.scene);
+    this.buildingSystem.setFreeBuildMode(savedFreeBuild);
     this.craftingSystem = new CraftingSystem(this.player, this.vehicleManager, this.buildingSystem);
 
     // Pre-stream initial chunks around base camp for live title screen backdrop
@@ -70,6 +72,7 @@ class VoxelGuildGame {
 
     this._initControlsAndHUD();
     this.hud.updateCameraModeUI(this.cameraMode);
+    this.hud.updateFreeBuildButton(savedFreeBuild);
 
     // Responsive resize handling (iPhone rotation & Safari dynamic toolbar)
     window.addEventListener('resize', () => this._onResize());
@@ -226,9 +229,23 @@ class VoxelGuildGame {
       onRefreshCraftModal: () => this._refreshCraftModal(),
       onCraftRecipe: (id) => this._craftRecipe(id),
       onBuildToggle: () => this._toggleBuildMode(),
+      onBuildExit: () => {
+        if (!this.buildingSystem.active) return;
+        this.sound.playUI();
+        this.buildingSystem.setActive(false);
+        this.player.setTool('pickaxe');
+      },
+      onSelectBuildTab: (tabId) => {
+        this.sound.playUI();
+        this.buildingSystem.setActiveTab(tabId);
+      },
       onSelectBuilding: (id) => {
         this.sound.playUI();
         this.buildingSystem.selectBuilding(id);
+      },
+      onSelectVariant: (variantId) => {
+        this.sound.playUI();
+        this.buildingSystem.selectVariant(variantId);
       },
       onStartBuildWithItem: (id) => {
         this.sound.playUI();
@@ -239,16 +256,24 @@ class VoxelGuildGame {
       onSnapToggle: () => {
         this.sound.playUI();
         const snapped = this.buildingSystem.toggleGridSnap();
-        this.hud.showToast(snapped ? 'Aimantation Grille activée' : 'Placement Libre activé');
+        this.hud.showToast(snapped ? 'Aimant : ON (Grille intelligente)' : 'Aimant : OFF (Placement libre)');
       },
       onRotateBuild: () => {
         this.sound.playUI();
         this.buildingSystem.rotatePreview();
       },
+      onPipetteToggle: () => {
+        this.sound.playUI();
+        const next = !this.buildingSystem.pipetteMode;
+        this.buildingSystem.setPipetteMode(next);
+        if (next) this.hud.showToast('Pipette activée : vise un élément puis appuie sur COPIER');
+      },
       onDemolishToggle: () => {
         this.sound.playUI();
         this.buildingSystem.setDemolishMode(!this.buildingSystem.demolishMode);
       },
+      onInteract: () => this._triggerNearbyInteraction(),
+      onToggleFreeBuild: () => this._setFreeBuildMode(!this.buildingSystem.freeBuildMode, true),
       onHeadlightsToggle: () => this._toggleHeadlights(),
       onEmptyVacuum: () => {
         const moved = this.player.emptyVacuumToInventory();
@@ -314,7 +339,17 @@ class VoxelGuildGame {
         }
       },
       onSelectTool: (tool) => this._selectTool(tool),
-      onMountToggle: () => this._toggleMountVehicle(),
+      onMountToggle: () => {
+        // Smart E key: interact with nearby door/bed/gas pump if on foot & not right next to a vehicle, else mount/dismount
+        if (!this.player.mountedVehicle && !this.buildingSystem.active) {
+          const inter = this.buildingSystem.getNearbyInteractive(this.player.position, false);
+          if (inter) {
+            this._triggerNearbyInteraction();
+            return;
+          }
+        }
+        this._toggleMountVehicle();
+      },
       onBuildToggle: () => this._toggleBuildMode(),
       onCraftToggle: () => this._openCraftModal(),
       onTrunkToggle: () => this._openTransferModal(),
@@ -328,6 +363,18 @@ class VoxelGuildGame {
         if (this.buildingSystem.active) {
           this.sound.playUI();
           this.buildingSystem.toggleGridSnap();
+        }
+      },
+      onPipetteToggle: () => {
+        if (this.buildingSystem.active) {
+          this.sound.playUI();
+          this.buildingSystem.setPipetteMode(!this.buildingSystem.pipetteMode);
+        }
+      },
+      onDemolishToggle: () => {
+        if (this.buildingSystem.active) {
+          this.sound.playUI();
+          this.buildingSystem.setDemolishMode(!this.buildingSystem.demolishMode);
         }
       },
       onHeadlightsToggle: () => this._toggleHeadlights(),
@@ -460,6 +507,53 @@ class VoxelGuildGame {
     this.sound.setVacuumSound(false);
   }
 
+  _setFreeBuildMode(enabled, notify = true) {
+    const val = Boolean(enabled);
+    this.buildingSystem.setFreeBuildMode(val);
+    this.saveManager.saveFreeBuildMode(val);
+    this.hud.updateFreeBuildButton(val);
+    if (notify) {
+      this.sound.playUI();
+      this.hud.showToast(
+        val ? 'Mode Build Libre activé : Coût 0 sur tout le catalogue !' : 'Mode Build Normal : coûts en ressources actifs.',
+        val ? 'success' : 'info'
+      );
+      this._autoSave();
+    }
+  }
+
+  _triggerNearbyInteraction() {
+    if (!this.started || this.hud.activeModal || this.buildingSystem.active) return;
+    const focus = this.player.mountedVehicle ? this.player.mountedVehicle.position : this.player.position;
+    const inter = this.buildingSystem.getNearbyInteractive(focus, Boolean(this.player.mountedVehicle));
+    if (!inter) return;
+
+    const res = this.buildingSystem.triggerInteraction(inter, {
+      player: this.player,
+      vehicleManager: this.vehicleManager,
+      setDayTime: (t) => {
+        this.dayTime = t;
+      }
+    });
+    if (!res) return;
+
+    if (res.type === 'gas' || res.type === 'bed') {
+      this.sound.playCraft();
+      this._spawnParticles(
+        new THREE.Vector3(inter.item.x, inter.item.y + 1.4, inter.item.z),
+        res.type === 'gas' ? 0xfde047 : 0x93e5ff,
+        14
+      );
+      this.hud.showToast(res.message, 'success');
+    } else if (res.type === 'warn') {
+      this.sound.playHit('stone', true);
+      this.hud.showToast(res.message, 'warn');
+    } else {
+      this.sound.playUI();
+      this.hud.showToast(res.message, 'info');
+    }
+  }
+
   _confirmBuildingAction() {
     const res = this.buildingSystem.confirmAction(this.player, this.vehicleManager);
     if (!res.ok) {
@@ -471,15 +565,23 @@ class VoxelGuildGame {
     if (res.action === 'place') {
       this.sound.playBuild();
       this._spawnParticles(
-        new THREE.Vector3(res.item.x, res.item.y + 1.0, res.item.z),
+        new THREE.Vector3(res.item.x, res.item.y + 0.8, res.item.z),
         0x38bdf8,
-        14
+        12
       );
-      this.hud.showToast(`${res.def.name} construit !`, 'success');
+      this.hud.showToast(`${res.def.name} posé !`, 'success');
       this._autoSave();
+    } else if (res.action === 'pipette') {
+      this.sound.playUI();
+      this.hud.showToast(`Pipette : ${res.def.name} copié !`, 'info');
     } else if (res.action === 'demolish') {
       this.sound.playUI();
-      this.hud.showToast(`${res.name} retiré (ressources remboursées)`, 'info');
+      this.hud.showToast(
+        this.buildingSystem.freeBuildMode
+          ? `${res.name} supprimé`
+          : `${res.name} supprimé (100% remboursé)`,
+        'info'
+      );
       this._autoSave();
     }
   }
@@ -1017,7 +1119,8 @@ class VoxelGuildGame {
       buildingSystem: this.buildingSystem,
       chunkManager: this.chunkManager,
       dayTime: this.dayTime,
-      cameraMode: this.cameraMode
+      cameraMode: this.cameraMode,
+      freeBuildMode: this.buildingSystem.freeBuildMode
     };
   }
 
@@ -1032,6 +1135,9 @@ class VoxelGuildGame {
       },
       setCameraMode: (mode, notify) => {
         this._setCameraMode(mode, notify);
+      },
+      setFreeBuildMode: (enabled, notify) => {
+        this._setFreeBuildMode(enabled, notify);
       }
     };
   }
@@ -1074,13 +1180,13 @@ class VoxelGuildGame {
       }
     }
 
-    // Combined obstacle collision resolver for Player & Vehicles
+    // Combined obstacle collision resolver for Player & Vehicles (passes elevation for walkable floors!)
     const resolveExtraForPlayer = (pos, rad) => {
-      this.buildingSystem.resolveCollisions(pos, rad);
+      this.buildingSystem.resolveCollisions(pos, rad, pos.y);
       this.vehicleManager.resolveCollisions(pos, rad, null);
     };
     const resolveExtraForVehicle = (pos, rad, selfVeh) => {
-      this.buildingSystem.resolveCollisions(pos, rad);
+      this.buildingSystem.resolveCollisions(pos, rad, pos.y);
       this.vehicleManager.resolveCollisions(pos, rad, selfVeh);
     };
 
@@ -1095,7 +1201,7 @@ class VoxelGuildGame {
       resolveExtraForVehicle
     );
 
-    // Update Player pioneer
+    // Update Player pioneer (with walkable foundations/stairs & climbable ladders!)
     this.player.update(
       dt,
       this.elapsed,
@@ -1103,7 +1209,8 @@ class VoxelGuildGame {
       this.cameraYaw,
       this.chunkManager,
       resolveExtraForPlayer,
-      () => this._onPickaxeImpact()
+      () => this._onPickaxeImpact(),
+      this.buildingSystem
     );
 
     const focusPos = this.player.mountedVehicle ? this.player.mountedVehicle.position : this.player.position;
@@ -1114,8 +1221,20 @@ class VoxelGuildGame {
     // Day/light cycle & shadows
     const nightFactor = this._updateDayCycleAndAtmosphere(dt, focusPos);
 
-    // Update Building hologram preview & placed lights
-    this.buildingSystem.update(this.player, this.chunkManager, this.vehicleManager, this.elapsed, nightFactor);
+    // Update Modular Building hologram, Traffic Lights, Doors, Flags, Fireplaces & Car Wash Rollers
+    this.buildingSystem.update(
+      this.player,
+      this.chunkManager,
+      this.vehicleManager,
+      this.elapsed,
+      nightFactor,
+      dt,
+      (veh, washPos) => {
+        this.sound.playCraft();
+        this._spawnParticles(washPos, 0x7dd3fc, 22);
+        this.hud.showToast(`🚿 ${veh.name} lavé et brillant ! ✨`, 'success');
+      }
+    );
 
     // Update TPS / FPS camera first so FPS nozzle tip world coordinates are exact for vacuum suction
     this._updateCamera(dt, focusPos, Boolean(this.player.mountedVehicle));
@@ -1144,12 +1263,17 @@ class VoxelGuildGame {
     if (this.started) {
       const nearestVehicle = this.vehicleManager.getNearestVehicle(this.player.position, 5.2, true);
       const stationInfo = this.buildingSystem.getNearbyStation(this.player.position);
+      const nearbyInteractive = this.buildingSystem.getNearbyInteractive(
+        focusPos,
+        Boolean(this.player.mountedVehicle)
+      );
       this.hud.update({
         player: this.player,
         buildingSystem: this.buildingSystem,
         vehicleManager: this.vehicleManager,
         nearestVehicle,
         stationInfo,
+        nearbyInteractive,
         targetNode,
         dayTime: this.dayTime,
         activeChunks: this.chunkManager.getActiveChunkCount()

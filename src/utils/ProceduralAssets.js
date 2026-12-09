@@ -384,7 +384,6 @@ export function getProceduralTexture(type) {
     case 'terrain':
       return makeCanvasTexture('terrain', 128, (ctx, s) => {
         const rand = mulberry32(909);
-        // Neutral light stylized brushwork so vertexColors tint it cleanly
         ctx.fillStyle = '#ecebe4';
         ctx.fillRect(0, 0, s, s);
         for (let i = 0; i < 90; i++) {
@@ -394,10 +393,406 @@ export function getProceduralTexture(type) {
         }
       }, 4, 4);
 
+    case 'brick':
+      return makeCanvasTexture('brick', 128, (ctx, s) => {
+        const rand = mulberry32(1001);
+        ctx.fillStyle = '#d4cbb8'; // Warm mortar
+        ctx.fillRect(0, 0, s, s);
+        const rows = 8;
+        const cols = 4;
+        const rh = s / rows;
+        const cw = s / cols;
+        for (let r = 0; r < rows; r++) {
+          const off = (r % 2) * (cw * 0.5);
+          for (let c = -1; c <= cols; c++) {
+            const bx = c * cw + off + 1.5;
+            const by = r * rh + 1.5;
+            const d = Math.floor((rand() - 0.5) * 28);
+            ctx.fillStyle = `rgb(${176 + d}, ${72 + Math.floor(d * 0.5)}, ${54 + Math.floor(d * 0.4)})`;
+            ctx.fillRect(bx, by, cw - 3, rh - 3);
+            ctx.fillStyle = 'rgba(255,215,190,0.2)';
+            ctx.fillRect(bx + 1, by + 1, cw - 5, 2.5);
+            ctx.fillStyle = 'rgba(40,12,8,0.22)';
+            ctx.fillRect(bx + 1, by + rh - 5, cw - 5, 2);
+          }
+        }
+      });
+
+    case 'concrete':
+      return makeCanvasTexture('concrete', 128, (ctx, s) => {
+        const rand = mulberry32(1002);
+        ctx.fillStyle = '#b4bcc2';
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 60; i++) {
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(65,72,80,0.14)';
+          ctx.fillRect(rand() * s, rand() * s, 6 + rand() * 14, 4 + rand() * 10);
+        }
+        // Clean architectural panel seam & formwork tie holes
+        ctx.strokeStyle = '#6c747c';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(2, 2, s - 4, s - 4);
+        ctx.beginPath();
+        ctx.moveTo(0, s * 0.5);
+        ctx.lineTo(s, s * 0.5);
+        ctx.stroke();
+        ctx.fillStyle = '#5a6168';
+        for (const px of [18, s - 18]) {
+          for (const py of [18, s * 0.5 - 14, s * 0.5 + 14, s - 18]) {
+            ctx.beginPath();
+            ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      });
+
+    case 'steel':
+      return makeCanvasTexture('steel', 128, (ctx, s) => {
+        const rand = mulberry32(1003);
+        const grad = ctx.createLinearGradient(0, 0, s, s);
+        grad.addColorStop(0, '#8d99a6');
+        grad.addColorStop(0.5, '#b6c2cf');
+        grad.addColorStop(1, '#6f7c8a');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 48; i++) {
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(30,40,52,0.12)';
+          ctx.fillRect(0, rand() * s, s, 1.5);
+        }
+        ctx.strokeStyle = '#39434f';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(3, 3, s - 6, s - 6);
+        for (const rx of [12, s - 12]) {
+          for (const ry of [12, s / 2, s - 12]) {
+            ctx.fillStyle = '#323a45';
+            ctx.beginPath();
+            ctx.arc(rx, ry, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#e4edf5';
+            ctx.beginPath();
+            ctx.arc(rx - 0.8, ry - 0.8, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      });
+
+    case 'glass':
+      return makeCanvasTexture('glass', 128, (ctx, s) => {
+        const grad = ctx.createLinearGradient(0, 0, s, s);
+        grad.addColorStop(0, '#8ce0f5');
+        grad.addColorStop(0.5, '#bfefff');
+        grad.addColorStop(1, '#62bed9');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, s, s);
+        // Diagonal stylized cel-shaded glass gleam
+        ctx.fillStyle = 'rgba(255,255,255,0.48)';
+        ctx.beginPath();
+        ctx.moveTo(14, 0);
+        ctx.lineTo(38, 0);
+        ctx.lineTo(0, 38);
+        ctx.lineTo(0, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(56, 0);
+        ctx.lineTo(68, 0);
+        ctx.lineTo(0, 68);
+        ctx.lineTo(0, 56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#2d5c6e';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(2.5, 2.5, s - 5, s - 5);
+      });
+
+    case 'plaster':
+      return makeCanvasTexture('plaster', 128, (ctx, s) => {
+        const rand = mulberry32(1004);
+        ctx.fillStyle = '#f5f0e6';
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 65; i++) {
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.4)' : 'rgba(196,184,165,0.22)';
+          ctx.fillRect(rand() * s, rand() * s, 8 + rand() * 18, 5 + rand() * 12);
+        }
+        ctx.strokeStyle = 'rgba(140,126,108,0.35)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, s - 2, s - 2);
+      });
+
+    case 'marble':
+      return makeCanvasTexture('marble', 128, (ctx, s) => {
+        const rand = mulberry32(1005);
+        ctx.fillStyle = '#f2efe9';
+        ctx.fillRect(0, 0, s, s);
+        // Delicate gold-grey noble veins
+        for (let v = 0; v < 7; v++) {
+          ctx.strokeStyle = v % 2 === 0 ? 'rgba(148,142,134,0.36)' : 'rgba(194,166,112,0.32)';
+          ctx.lineWidth = 1.5 + rand() * 2;
+          ctx.beginPath();
+          let x = rand() * s;
+          let y = 0;
+          ctx.moveTo(x, y);
+          for (let step = 1; step <= 6; step++) {
+            x += (rand() - 0.5) * 34;
+            y = (step / 6) * s;
+            ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(120,114,104,0.42)';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
+      });
+
+    case 'slate':
+      return makeCanvasTexture('slate', 128, (ctx, s) => {
+        const rand = mulberry32(1006);
+        ctx.fillStyle = '#38414f';
+        ctx.fillRect(0, 0, s, s);
+        const rows = 6;
+        const rh = s / rows;
+        for (let r = 0; r < rows; r++) {
+          const off = (r % 2) * 16;
+          for (let c = -1; c < 5; c++) {
+            const x = c * 32 + off;
+            const y = r * rh;
+            const d = Math.floor((rand() - 0.5) * 18);
+            ctx.fillStyle = `rgb(${58 + d}, ${68 + d}, ${82 + d})`;
+            ctx.fillRect(x + 1, y + 1, 30, rh - 2);
+            ctx.fillStyle = 'rgba(180,205,235,0.14)';
+            ctx.fillRect(x + 2, y + 2, 28, 2.5);
+            ctx.fillStyle = '#1b2029';
+            ctx.fillRect(x, y + rh - 2.5, 32, 2.5);
+          }
+        }
+      });
+
+    case 'thatch':
+      return makeCanvasTexture('thatch', 128, (ctx, s) => {
+        const rand = mulberry32(1007);
+        ctx.fillStyle = '#cfa24e';
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 120; i++) {
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(246,216,130,0.45)' : 'rgba(138,94,32,0.38)';
+          ctx.fillRect(rand() * s, rand() * s, 2.5, 12 + rand() * 20);
+        }
+        for (let y = 26; y < s; y += 32) {
+          ctx.fillStyle = 'rgba(84,56,18,0.45)';
+          ctx.fillRect(0, y, s, 3);
+        }
+      });
+
+    case 'metalSheet':
+      return makeCanvasTexture('metalSheet', 128, (ctx, s) => {
+        ctx.fillStyle = '#6c8091';
+        ctx.fillRect(0, 0, s, s);
+        for (let x = 0; x < s; x += 16) {
+          ctx.fillStyle = '#8fa4b5';
+          ctx.fillRect(x, 0, 7, s);
+          ctx.fillStyle = '#485866';
+          ctx.fillRect(x + 12, 0, 4, s);
+        }
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(0, 0, s, 4);
+      });
+
+    case 'road_straight':
+      return makeCanvasTexture('road_straight', 128, (ctx, s) => {
+        const rand = mulberry32(1101);
+        ctx.fillStyle = '#363b42';
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 80; i++) {
+          ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.12)';
+          ctx.fillRect(rand() * s, rand() * s, 3, 3);
+        }
+        // Subtle curb borders along left/right edges
+        ctx.fillStyle = '#5a626e';
+        ctx.fillRect(0, 0, 7, s);
+        ctx.fillRect(s - 7, 0, 7, s);
+        // White dashed center line along Z (vertical on UV)
+        ctx.fillStyle = '#f4f6f8';
+        ctx.fillRect(s * 0.5 - 4, 14, 8, 36);
+        ctx.fillRect(s * 0.5 - 4, 78, 8, 36);
+      });
+
+    case 'road_turn':
+      return makeCanvasTexture('road_turn', 128, (ctx, s) => {
+        ctx.fillStyle = '#363b42';
+        ctx.fillRect(0, 0, s, s);
+        // Outer curb strips on top & left edges
+        ctx.fillStyle = '#5a626e';
+        ctx.fillRect(0, 0, s, 7);
+        ctx.fillRect(0, 0, 7, s);
+        // Inner corner stone notch at bottom-right
+        ctx.fillRect(s - 12, s - 12, 12, 12);
+        // Curved dashed white centerline from bottom center to right center
+        ctx.strokeStyle = '#f4f6f8';
+        ctx.lineWidth = 8;
+        ctx.setLineDash([18, 12]);
+        ctx.beginPath();
+        ctx.arc(s, s, s * 0.5, Math.PI, Math.PI * 1.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+
+    case 'road_t':
+      return makeCanvasTexture('road_t', 128, (ctx, s) => {
+        ctx.fillStyle = '#363b42';
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = '#5a626e';
+        ctx.fillRect(0, 0, s, 7);
+        ctx.fillStyle = '#f4f6f8';
+        ctx.fillRect(10, s * 0.5 - 4, 34, 8);
+        ctx.fillRect(s - 44, s * 0.5 - 4, 34, 8);
+        ctx.fillRect(s * 0.5 - 4, s * 0.5 + 14, 8, 40);
+      });
+
+    case 'road_cross':
+      return makeCanvasTexture('road_cross', 128, (ctx, s) => {
+        ctx.fillStyle = '#363b42';
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = '#5a626e';
+        for (const cx of [0, s - 10]) {
+          for (const cy of [0, s - 10]) {
+            ctx.fillRect(cx, cy, 10, 10);
+          }
+        }
+        ctx.fillStyle = '#f4f6f8';
+        ctx.fillRect(s * 0.5 - 4, 8, 8, 22);
+        ctx.fillRect(s * 0.5 - 4, s - 30, 8, 22);
+        ctx.fillRect(8, s * 0.5 - 4, 22, 8);
+        ctx.fillRect(s - 30, s * 0.5 - 4, 22, 8);
+      });
+
+    case 'road_crosswalk':
+      return makeCanvasTexture('road_crosswalk', 128, (ctx, s) => {
+        ctx.fillStyle = '#363b42';
+        ctx.fillRect(0, 0, s, s);
+        ctx.fillStyle = '#5a626e';
+        ctx.fillRect(0, 0, 7, s);
+        ctx.fillRect(s - 7, 0, 7, s);
+        // Bold white zebra stripes
+        ctx.fillStyle = '#f8fafc';
+        for (let x = 16; x < s - 16; x += 20) {
+          ctx.fillRect(x, 22, 12, s - 44);
+        }
+      });
+
+    case 'road_parking':
+      return makeCanvasTexture('road_parking', 128, (ctx, s) => {
+        ctx.fillStyle = '#3b414a';
+        ctx.fillRect(0, 0, s, s);
+        // Crisp white U-shaped parking bay lines
+        ctx.fillStyle = '#f4f6f8';
+        ctx.fillRect(10, 10, 8, s - 18);
+        ctx.fillRect(s - 18, 10, 8, s - 18);
+        ctx.fillRect(10, 10, s - 20, 8);
+        // Subtle painted 'P' badge in center
+        ctx.fillStyle = 'rgba(244,246,248,0.85)';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', s * 0.5, s * 0.56);
+      });
+
+    case 'sidewalk':
+      return makeCanvasTexture('sidewalk', 128, (ctx, s) => {
+        const rand = mulberry32(1108);
+        ctx.fillStyle = '#c5c7c9';
+        ctx.fillRect(0, 0, s, s);
+        // Paving stone grid
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 2; c++) {
+            const shade = Math.floor((rand() - 0.5) * 14);
+            ctx.fillStyle = `rgb(${194 + shade}, ${196 + shade}, ${199 + shade})`;
+            ctx.fillRect(c * 64 + 3, r * 64 + 3, 58, 58);
+          }
+        }
+        ctx.strokeStyle = '#7c828a';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
+        ctx.beginPath();
+        ctx.moveTo(64, 0);
+        ctx.lineTo(64, s);
+        ctx.moveTo(0, 64);
+        ctx.lineTo(s, 64);
+        ctx.stroke();
+      });
+
+    case 'sign_stop':
+      return makeCanvasTexture('sign_stop', 128, (ctx, s) => {
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(0, 0, s, s);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(10, 10, s - 20, s - 20);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 36px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('STOP', s * 0.5, s * 0.52);
+      });
+
+    case 'sign_speed':
+      return makeCanvasTexture('sign_speed', 128, (ctx, s) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, s, s);
+        ctx.strokeStyle = '#dc2626';
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.arc(s * 0.5, s * 0.5, s * 0.41, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#18181b';
+        ctx.font = '900 46px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('50', s * 0.5, s * 0.53);
+      });
+
+    case 'sign_crosswalk':
+      return makeCanvasTexture('sign_crosswalk', 128, (ctx, s) => {
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(0, 0, s, s);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(6, 6, s - 12, s - 12);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(s * 0.5, 22);
+        ctx.lineTo(s - 20, s - 24);
+        ctx.lineTo(20, s - 24);
+        ctx.closePath();
+        ctx.fill();
+        // Little walking figure & zebra bars
+        ctx.fillStyle = '#18181b';
+        ctx.beginPath();
+        ctx.arc(s * 0.5, 56, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(s * 0.5 - 4, 64, 8, 18);
+        for (let x = 36; x <= 84; x += 16) {
+          ctx.fillRect(x, 88, 9, 10);
+        }
+      });
+
+    case 'sign_parking':
+      return makeCanvasTexture('sign_parking', 128, (ctx, s) => {
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(0, 0, s, s);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 8;
+        ctx.strokeRect(8, 8, s - 16, s - 16);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 72px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('P', s * 0.5, s * 0.54);
+      });
+
     default:
       return null;
   }
 }
+
+const _sharedMaterialCache = new Map();
 
 /**
  * Helper to create a crisp cel-shaded MeshToonMaterial with optional procedural texture.
@@ -413,6 +808,25 @@ export function createToonMaterial(options = {}) {
     matOptions.map = getProceduralTexture(textureType);
   }
   return new THREE.MeshToonMaterial(matOptions);
+}
+
+/**
+ * Returns a cached shared material for GPU-friendly InstancedMesh & modular block batching.
+ */
+export function getSharedToonMaterial(key, options = {}) {
+  if (_sharedMaterialCache.has(key)) return _sharedMaterialCache.get(key);
+  const mat = options.isGlass
+    ? new THREE.MeshPhongMaterial({
+        color: options.color ?? 0x9be7fb,
+        map: options.textureType ? getProceduralTexture(options.textureType) : null,
+        transparent: true,
+        opacity: options.opacity ?? 0.52,
+        shininess: 95,
+        depthWrite: false
+      })
+    : createToonMaterial(options);
+  _sharedMaterialCache.set(key, mat);
+  return mat;
 }
 
 /**

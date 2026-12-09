@@ -672,6 +672,57 @@ body {
   color: var(--ink);
 }
 
+.ctx-btn.interact {
+  background: linear-gradient(180deg, #c4b5fd, #8b5cf6);
+  color: #ffffff;
+}
+
+/* Right-Side Modular Build Action Column */
+.build-right-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.build-side-btn {
+  padding: 7px 11px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--cream);
+  background: var(--panel-warm);
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 3px 0 rgba(20, 14, 10, 0.65);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.08s ease;
+}
+
+.build-side-btn:active {
+  transform: translateY(2px);
+}
+
+.build-side-btn.active-snap {
+  background: linear-gradient(180deg, #93e5ff, #0284c7);
+  color: var(--ink);
+}
+
+.build-side-btn.active-pipette {
+  background: linear-gradient(180deg, #fde047, #eab308);
+  color: var(--ink);
+}
+
+.build-side-btn.active-demolish {
+  background: linear-gradient(180deg, #fca5a5, #dc2626);
+  color: #ffffff;
+}
+
+.build-side-btn.exit {
+  background: rgba(50, 32, 30, 0.92);
+  color: #fecaca;
+}
+
 /* Big Right-Thumb Main Action Button */
 #btn-action {
   width: 84px;
@@ -703,6 +754,11 @@ body {
   color: #ffffff;
 }
 
+#btn-action[data-mode='pipette'] {
+  background: linear-gradient(170deg, #fef08a, #eab308);
+  color: var(--ink);
+}
+
 #btn-action[data-mode='demolish'] {
   background: linear-gradient(170deg, #fca5a5, #dc2626);
   color: #ffffff;
@@ -724,56 +780,66 @@ body {
   letter-spacing: 0.05em;
 }
 
-/* --- CONSTRUCTION DRAWER --- */
+/* --- MODULAR 5-TAB CONSTRUCTION DRAWER --- */
 #build-drawer {
   position: absolute;
   left: 50%;
-  bottom: calc(88px + var(--safe-bottom));
+  bottom: calc(10px + var(--safe-bottom));
   transform: translateX(-50%);
-  width: min(560px, 92vw);
-  padding: 10px;
+  width: min(650px, 95vw);
+  padding: 8px 9px 7px;
   background: var(--panel-warm);
   border: 2.5px solid var(--ink);
   border-radius: 18px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.58);
   pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .build-drawer-top {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-bottom: 8px;
 }
 
-.build-controls-group {
-  display: flex;
-  gap: 6px;
-}
-
-.build-ctrl-btn {
-  padding: 6px 10px;
-  font-size: 11.5px;
+.build-selected-label {
+  font-size: 12px;
   font-weight: 800;
-  color: var(--cream);
-  background: rgba(255, 255, 255, 0.1);
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-  cursor: pointer;
+  color: #ffe8ad;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.build-ctrl-btn.active {
-  background: var(--danger);
-  color: #fff;
+.build-top-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.build-free-pill {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: var(--ink);
+  background: linear-gradient(180deg, #86efac, #22c55e);
+  border: 1.5px solid var(--ink);
 }
 
 .build-status-chip {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 800;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .build-status-chip.valid {
@@ -788,23 +854,70 @@ body {
   border: 1.5px solid rgba(239, 68, 68, 0.7);
 }
 
+/* Quick 8-Material / Variant Swatch Row */
+.build-variants-row {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 1px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.build-variants-row::-webkit-scrollbar,
+.build-items-list::-webkit-scrollbar {
+  display: none;
+}
+
+.mat-swatch {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--cream);
+  background: rgba(0, 0, 0, 0.36);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mat-swatch.active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: var(--ether);
+  color: #ffffff;
+}
+
+.mat-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  flex-shrink: 0;
+}
+
 .build-items-list {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 1px;
+  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
 
 .build-card {
   flex: 0 0 auto;
-  min-width: 106px;
-  padding: 7px 8px;
+  min-width: 86px;
+  max-width: 106px;
+  padding: 6px 6px 5px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
-  border-radius: 13px;
+  gap: 2px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.08);
   border: 2px solid rgba(255, 255, 255, 0.14);
   color: var(--cream);
@@ -812,7 +925,7 @@ body {
 }
 
 .build-card.selected {
-  background: rgba(56, 189, 248, 0.26);
+  background: rgba(56, 189, 248, 0.28);
   border-color: var(--ether);
 }
 
@@ -820,32 +933,81 @@ body {
   opacity: 0.62;
 }
 
+.build-card-group {
+  font-size: 8.5px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #f7d683;
+  line-height: 1;
+}
+
 .build-card-icon {
-  font-size: 22px;
+  font-size: 19px;
+  line-height: 1.1;
 }
 
 .build-card-name {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
   text-align: center;
+  line-height: 1.15;
 }
 
 .build-card-cost {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .cost-chip {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 800;
-  padding: 2px 5px;
+  padding: 1.5px 4px;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.35);
+}
+
+.cost-chip.free {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.2);
+}
+
+/* 5 Clear Category Tabs at Bottom of Build Drawer */
+.build-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+
+.build-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 5px 3px;
+  border-radius: 10px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--muted);
+  background: rgba(0, 0, 0, 0.32);
+  border: 2px solid var(--ink);
+  cursor: pointer;
+}
+
+.build-tab-btn.active {
+  color: var(--ink);
+  background: linear-gradient(180deg, #ffe28a, #e29b2e);
+}
+
+.build-tab-icon {
+  font-size: 14px;
+  line-height: 1;
 }
 
 /* =========================================
@@ -1201,6 +1363,11 @@ body {
   color: #fde68a;
 }
 
+.menu-btn.creative-on {
+  color: var(--ink);
+  background: linear-gradient(180deg, #86efac, #22c55e);
+}
+
 /* Compact phone portrait optimizations (iPhone 16e width ~390px) */
 @media (max-width: 520px) {
   .resource-bar {
@@ -1221,26 +1388,47 @@ body {
     top: calc(74px + var(--safe-top));
   }
   #joystick-zone {
-    width: 126px;
-    height: 126px;
+    width: 122px;
+    height: 122px;
     left: calc(8px + var(--safe-left));
     bottom: calc(82px + var(--safe-bottom));
   }
+  #hud-root.build-mode #joystick-zone {
+    bottom: calc(226px + var(--safe-bottom));
+    width: 104px;
+    height: 104px;
+  }
   #joystick-base {
-    width: 102px;
-    height: 102px;
+    width: 100px;
+    height: 100px;
+  }
+  #hud-root.build-mode #joystick-base {
+    width: 88px;
+    height: 88px;
   }
   #joystick-knob {
-    width: 44px;
-    height: 44px;
+    width: 42px;
+    height: 42px;
   }
   .action-cluster {
     right: calc(10px + var(--safe-right));
     bottom: calc(82px + var(--safe-bottom));
   }
+  #hud-root.build-mode .action-cluster {
+    bottom: calc(226px + var(--safe-bottom));
+    gap: 6px;
+  }
   #btn-action {
-    width: 76px;
-    height: 76px;
+    width: 74px;
+    height: 74px;
+  }
+  #hud-root.build-mode #btn-action {
+    width: 68px;
+    height: 68px;
+  }
+  .build-side-btn {
+    padding: 6px 9px;
+    font-size: 11px;
   }
   .tool-bar {
     bottom: calc(10px + var(--safe-bottom));
@@ -1252,7 +1440,17 @@ body {
     height: 52px;
   }
   #build-drawer {
-    bottom: calc(74px + var(--safe-bottom));
+    width: 96vw;
+    bottom: calc(6px + var(--safe-bottom));
+    padding: 7px 7px 6px;
+  }
+  .build-card {
+    min-width: 78px;
+    padding: 5px 5px 4px;
+  }
+  .build-status-chip {
+    max-width: 165px;
+    font-size: 10px;
   }
   .chunk-badge {
     display: none;

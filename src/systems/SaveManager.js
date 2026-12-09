@@ -12,29 +12,48 @@ export class SaveManager {
     this.lastSaveTimestamp = 0;
   }
 
-  loadCameraMode() {
+  _readPrefs() {
     try {
       const raw = window.localStorage.getItem(PREFS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.cameraMode === 'fps' || parsed?.cameraMode === 'tps') {
-          return parsed.cameraMode;
-        }
-      }
-      const save = this.loadLocal();
-      if (save?.cameraMode === 'fps' || save?.cameraMode === 'tps') {
-        return save.cameraMode;
-      }
+      return raw ? JSON.parse(raw) || {} : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _writePrefs(patch) {
+    try {
+      const cur = this._readPrefs();
+      window.localStorage.setItem(PREFS_KEY, JSON.stringify({ ...cur, ...patch }));
     } catch {}
+  }
+
+  loadCameraMode() {
+    const prefs = this._readPrefs();
+    if (prefs.cameraMode === 'fps' || prefs.cameraMode === 'tps') return prefs.cameraMode;
+    const save = this.loadLocal();
+    if (save?.cameraMode === 'fps' || save?.cameraMode === 'tps') return save.cameraMode;
     return 'tps';
   }
 
   saveCameraMode(mode) {
     const valid = mode === 'fps' ? 'fps' : 'tps';
-    try {
-      window.localStorage.setItem(PREFS_KEY, JSON.stringify({ cameraMode: valid }));
-    } catch {}
+    this._writePrefs({ cameraMode: valid });
     return valid;
+  }
+
+  loadFreeBuildMode() {
+    const prefs = this._readPrefs();
+    if (typeof prefs.freeBuildMode === 'boolean') return prefs.freeBuildMode;
+    const save = this.loadLocal();
+    if (typeof save?.freeBuildMode === 'boolean') return save.freeBuildMode;
+    return false;
+  }
+
+  saveFreeBuildMode(enabled) {
+    const val = Boolean(enabled);
+    this._writePrefs({ freeBuildMode: val });
+    return val;
   }
 
   hasLocalSave() {
@@ -45,13 +64,14 @@ export class SaveManager {
     }
   }
 
-  buildSnapshot({ player, vehicleManager, buildingSystem, chunkManager, dayTime, cameraMode }) {
+  buildSnapshot({ player, vehicleManager, buildingSystem, chunkManager, dayTime, cameraMode, freeBuildMode }) {
     return {
       app: 'VoxelGuild',
       version: SAVE_VERSION,
       savedAt: new Date().toISOString(),
       dayTime: typeof dayTime === 'number' ? dayTime : 0.28,
       cameraMode: cameraMode === 'fps' ? 'fps' : 'tps',
+      freeBuildMode: Boolean(freeBuildMode),
       player: player.serialize(),
       vehicles: vehicleManager.serialize(),
       buildings: buildingSystem.serialize(),
@@ -64,6 +84,7 @@ export class SaveManager {
       const snapshot = this.buildSnapshot(context);
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
       if (context.cameraMode) this.saveCameraMode(context.cameraMode);
+      if (typeof context.freeBuildMode === 'boolean') this.saveFreeBuildMode(context.freeBuildMode);
       this.lastSaveTimestamp = Date.now();
       return { ok: true, snapshot };
     } catch (err) {
@@ -95,7 +116,7 @@ export class SaveManager {
     return true;
   }
 
-  applySnapshot(snapshot, { player, vehicleManager, buildingSystem, chunkManager, setDayTime, setCameraMode }) {
+  applySnapshot(snapshot, { player, vehicleManager, buildingSystem, chunkManager, setDayTime, setCameraMode, setFreeBuildMode }) {
     if (!this.validateSave(snapshot)) return false;
 
     if (player.mountedVehicle) {
@@ -110,6 +131,9 @@ export class SaveManager {
     }
     if ((snapshot.cameraMode === 'fps' || snapshot.cameraMode === 'tps') && typeof setCameraMode === 'function') {
       setCameraMode(snapshot.cameraMode, false);
+    }
+    if (typeof snapshot.freeBuildMode === 'boolean' && typeof setFreeBuildMode === 'function') {
+      setFreeBuildMode(snapshot.freeBuildMode, false);
     }
     return true;
   }

@@ -57,6 +57,11 @@ class BaseVehicle {
     this.fpsCameraOffset = new THREE.Vector3(0, 1.9, 0.3);
     this.headlightsOn = true;
     this.hasHeadlights = false;
+    this.fuelBoostTimer = 0;
+    this.cleanShineTimer = 0;
+    this.primaryPaintMat = null;
+    this._basePaintHex = null;
+    this._cleanPaintHex = null;
 
     this._normal = new THREE.Vector3();
     this._seatWorld = new THREE.Vector3();
@@ -140,6 +145,21 @@ class BaseVehicle {
     this.headlightsOn = on;
   }
 
+  applyFuelBoost(seconds = 45) {
+    this.fuelBoostTimer = Math.max(this.fuelBoostTimer, seconds);
+  }
+
+  applyCarWashClean() {
+    this.cleanShineTimer = 120;
+    if (this.primaryPaintMat && this._cleanPaintHex != null) {
+      this.primaryPaintMat.color.setHex(this._cleanPaintHex);
+      if (this.primaryPaintMat.emissive) {
+        this.primaryPaintMat.emissive.setHex(0x164e63);
+        this.primaryPaintMat.emissiveIntensity = 0.22;
+      }
+    }
+  }
+
   /**
    * Stable high-grip arcade vehicle physics:
    * - Forward vs lateral velocity decomposition with strong lateral friction (no ice drift)
@@ -159,6 +179,20 @@ class BaseVehicle {
     }
 
     const safeDt = Math.max(0.001, dt);
+    if (this.fuelBoostTimer > 0) {
+      this.fuelBoostTimer = Math.max(0, this.fuelBoostTimer - safeDt);
+    }
+    if (this.cleanShineTimer > 0) {
+      this.cleanShineTimer = Math.max(0, this.cleanShineTimer - safeDt);
+      if (this.cleanShineTimer === 0 && this.primaryPaintMat && this._basePaintHex != null) {
+        this.primaryPaintMat.color.setHex(this._basePaintHex);
+        if (this.primaryPaintMat.emissive) this.primaryPaintMat.emissiveIntensity = 0;
+      }
+    }
+
+    const boostMult = this.fuelBoostTimer > 0 ? 1.28 : 1.0;
+    const effectiveMaxSpeed = this.maxSpeed * boostMult;
+    const effectiveAccel = this.acceleration * boostMult;
 
     // 1. Decompose world velocity along current vehicle forward and right axes
     const fwdX = Math.sin(this.rotationY);
@@ -199,10 +233,10 @@ class BaseVehicle {
         forwardVel = Math.min(0, forwardVel + this.brakeDecel * throttleInput * safeDt);
       } else {
         // Progressive acceleration curving smoothly toward maxSpeed
-        const topEndTaper = 1 - Math.max(0, forwardVel / this.maxSpeed) * 0.42;
+        const topEndTaper = 1 - Math.max(0, forwardVel / effectiveMaxSpeed) * 0.42;
         forwardVel = Math.min(
-          this.maxSpeed,
-          forwardVel + this.acceleration * topEndTaper * throttleInput * safeDt
+          effectiveMaxSpeed,
+          forwardVel + effectiveAccel * topEndTaper * throttleInput * safeDt
         );
       }
     } else if (throttleInput < -0.06) {
@@ -214,7 +248,7 @@ class BaseVehicle {
         // Smooth reverse gear
         forwardVel = Math.max(
           -this.maxReverseSpeed,
-          forwardVel - this.acceleration * 0.62 * mag * safeDt
+          forwardVel - effectiveAccel * 0.62 * mag * safeDt
         );
       }
     } else {
@@ -358,6 +392,9 @@ export class WoodenCart extends BaseVehicle {
 
   _buildModel() {
     const woodMat = createToonMaterial({ textureType: 'wood', color: 0xb67b47 });
+    this.primaryPaintMat = woodMat;
+    this._basePaintHex = 0xb67b47;
+    this._cleanPaintHex = 0xf2ba72;
     const darkWoodMat = createToonMaterial({ textureType: 'darkWood', color: 0x6b4324 });
     const ironMat = createToonMaterial({ color: 0x3b4048 });
     const brassMat = createToonMaterial({ textureType: 'brass', color: 0xe6b85c });
@@ -517,6 +554,9 @@ export class UtilityVan4x4 extends BaseVehicle {
     this.modelRoot.add(this.solidWheelsRoot);
 
     const bodyMat = createToonMaterial({ textureType: 'rustedMetal', color: 0x8fc3ca });
+    this.primaryPaintMat = bodyMat;
+    this._basePaintHex = 0x8fc3ca;
+    this._cleanPaintHex = 0x57e0f2;
     const chassisMat = createToonMaterial({ color: 0x2f353b });
     const dashMat = createToonMaterial({ textureType: 'darkWood', color: 0x43352b });
     const brassMat = createToonMaterial({ textureType: 'brass', color: 0xe6b85c });

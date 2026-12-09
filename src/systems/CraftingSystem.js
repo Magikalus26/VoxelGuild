@@ -139,9 +139,14 @@ export class CraftingSystem {
 
   getFurnitureAndBuildingRecipes() {
     const nearbyVeh = this.getNearbyVehicleForCrafting();
-    return BUILDING_CATALOG.map((b) => ({
+    const featuredIds = new Set([
+      'forge', 'house', 'workbench', 'anvil', 'chest', 'bench',
+      'brick_1x1', 'foundation_2x2', 'road_straight', 'bed_double',
+      'fireplace', 'bakery_oven', 'gas_pump', 'carwash_arch'
+    ]);
+    return BUILDING_CATALOG.filter((b) => featuredIds.has(b.id)).map((b) => ({
       ...b,
-      canAfford: this.player.hasResources(b.cost, nearbyVeh)
+      canAfford: this.buildingSystem.freeBuildMode || this.player.hasResources(b.cost, nearbyVeh)
     }));
   }
 }

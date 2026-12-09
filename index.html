@@ -122,21 +122,28 @@
       </div>
     </div>
 
-    <!-- Construction Mode Hologram Drawer -->
-    <section id="build-drawer" class="hidden" aria-label="Menu de construction">
+    <!-- Modular 5-Tab Construction Drawer (Bottom Bar) -->
+    <section id="build-drawer" class="hidden" aria-label="Menu de construction modulaire">
       <div class="build-drawer-top">
-        <div class="build-controls-group">
-          <button id="btn-build-snap" class="build-ctrl-btn" type="button">🧲 Grille ON</button>
-          <button id="btn-build-rotate" class="build-ctrl-btn" type="button">↻ Pivoter 45°</button>
-          <button id="btn-build-demolish" class="build-ctrl-btn" type="button">🗑️ Retirer</button>
+        <span id="build-selected-label" class="build-selected-label">🧱 Brique 1×1×1</span>
+        <div class="build-top-badges">
+          <span id="build-free-pill" class="build-free-pill hidden">Coût 0</span>
+          <span id="build-status-chip" class="build-status-chip valid">Placement valide</span>
         </div>
-        <span id="build-status-chip" class="build-status-chip valid">Placement valide</span>
       </div>
+
+      <!-- Quick Material / Variant Swatch Row (8 Structure materials, 4 Roofs, 3 Doors, 2 Windows) -->
+      <div id="build-variants-row" class="build-variants-row hidden" aria-label="Sélecteur de matériau"></div>
+
+      <!-- Scrollable Modular Block / Furniture / Shop Cards -->
       <div id="build-items-list" class="build-items-list"></div>
+
+      <!-- 5 Clear Build Tabs -->
+      <div id="build-tabs" class="build-tabs" role="tablist" aria-label="Catégories de construction"></div>
     </section>
 
     <!-- Bottom Quick Tool Selection Bar -->
-    <nav class="tool-bar" aria-label="Barre rapide des outils">
+    <nav id="tool-bar" class="tool-bar" aria-label="Barre rapide des outils">
       <button id="tool-pickaxe" class="tool-slot active" type="button">
         <span class="tool-slot-icon">⛏️</span>
         <span id="tool-pickaxe-badge" class="tool-slot-label">T1 Bois</span>
@@ -152,9 +159,13 @@
       </button>
     </nav>
 
-    <!-- Right-Thumb Ergonomic Contextual Controls -->
-    <div class="action-cluster">
-      <div class="contextual-row">
+    <!-- Right-Thumb Ergonomic Contextual & Build Controls -->
+    <div id="action-cluster" class="action-cluster">
+      <!-- Normal Play Contextual Row -->
+      <div id="play-contextual-row" class="contextual-row">
+        <button id="btn-interact" class="ctx-btn interact hidden" type="button">
+          <span id="btn-interact-icon">🚪</span> <span id="btn-interact-label">Ouvrir</span>
+        </button>
         <button id="btn-headlights" class="ctx-btn hidden" type="button">🔦 Phares</button>
         <button id="btn-trunk" class="ctx-btn trunk hidden" type="button">📦 Coffre</button>
         <button id="btn-mount" class="ctx-btn vehicle hidden" type="button">
@@ -162,6 +173,15 @@
         </button>
         <button id="btn-craft" class="ctx-btn" type="button">⚒️ Atelier</button>
         <button id="btn-build" class="ctx-btn" type="button">🏗️ Bâtir</button>
+      </div>
+
+      <!-- Modular Build Mode Right-Side Action Buttons -->
+      <div id="build-right-actions" class="build-right-actions hidden">
+        <button id="btn-build-rotate" class="build-side-btn" type="button">↻ Pivoter 90°</button>
+        <button id="btn-build-snap" class="build-side-btn active-snap" type="button">🧲 Aimant : ON</button>
+        <button id="btn-build-pipette" class="build-side-btn" type="button">🧪 Pipette</button>
+        <button id="btn-build-demolish" class="build-side-btn" type="button">🗑️ Supprimer</button>
+        <button id="btn-build-exit" class="build-side-btn exit" type="button">✕ Quitter Build</button>
       </div>
 
       <button id="btn-action" data-mode="mine" type="button" aria-label="Action principale">
@@ -227,6 +247,7 @@
               <button id="btn-cam-fps-pause" class="camera-opt" data-cam-mode="fps" type="button">FPS (1re pers.)</button>
             </div>
           </div>
+          <button id="btn-free-build" class="menu-btn" type="button">🧱 Mode Build Libre (Coût 0) : OFF</button>
           <button id="btn-save-local" class="menu-btn" type="button">💾 Sauvegarder maintenant (Local)</button>
           <button id="btn-export-json" class="menu-btn drive" type="button">☁️ Exporter Sauvegarde (.json)</button>
           <button id="btn-import-json" class="menu-btn drive" type="button">📂 Importer Sauvegarde (.json)</button>
