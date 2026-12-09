@@ -119,28 +119,50 @@ function makeRoofRidgeGeo() {
 
 /**
  * Returns cached shared BufferGeometry for InstancedMesh modular blocks.
+ * Every geometry has its origin centered in X/Z and strictly at Y = 0 at the bottom.
  */
 export function getInstancedGeometry(id) {
   if (_instancedGeoCache.has(id)) return _instancedGeoCache.get(id);
   let geo;
   switch (id) {
     case 'brick_1x1':
-      geo = new THREE.BoxGeometry(1, 1, 1);
+      geo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
       geo.translate(0, 0.5, 0);
       break;
-    case 'brick_2x1':
-      geo = new THREE.BoxGeometry(2, 1, 1);
+    case 'brick_2x1': {
+      geo = new THREE.BoxGeometry(2.0, 1.0, 1.0);
+      // Keep brick/stone textures unstretched along the 2-unit X faces
+      const uv = geo.attributes.uv;
+      const norm = geo.attributes.normal;
+      for (let i = 0; i < uv.count; i++) {
+        if (Math.abs(norm.getX(i)) < 0.5) {
+          uv.setX(i, uv.getX(i) * 2.0);
+        }
+      }
+      uv.needsUpdate = true;
       geo.translate(0, 0.5, 0);
       break;
+    }
     case 'brick_slab':
-      geo = new THREE.BoxGeometry(1, 0.5, 1);
+      geo = new THREE.BoxGeometry(1.0, 0.5, 1.0);
       geo.translate(0, 0.25, 0);
       break;
-    case 'foundation_2x2':
-      // Heavy foundation with deep reinforced skirt (-1.2m below y=0) to level sloped terrain cleanly!
-      geo = new THREE.BoxGeometry(2, 2.2, 2);
-      geo.translate(0, -0.1, 0);
+    case 'foundation_2x2': {
+      // Exact 2.0 x 1.0 x 2.0 foundation with pivot strictly at y = 0 (slope skirts added automatically underneath)
+      geo = new THREE.BoxGeometry(2.0, 1.0, 2.0);
+      const uv = geo.attributes.uv;
+      const norm = geo.attributes.normal;
+      for (let i = 0; i < uv.count; i++) {
+        if (Math.abs(norm.getY(i)) > 0.5) {
+          uv.setXY(i, uv.getX(i) * 2.0, uv.getY(i) * 2.0);
+        } else {
+          uv.setX(i, uv.getX(i) * 2.0);
+        }
+      }
+      uv.needsUpdate = true;
+      geo.translate(0, 0.5, 0);
       break;
+    }
     case 'pillar_05x2':
       geo = new THREE.BoxGeometry(0.5, 2.0, 0.5);
       geo.translate(0, 1.0, 0);
@@ -162,26 +184,43 @@ export function getInstancedGeometry(id) {
     case 'road_t':
     case 'road_cross':
     case 'road_crosswalk':
-      geo = new THREE.BoxGeometry(2, 0.16, 2);
-      geo.translate(0, 0.08, 0);
-      break;
     case 'road_parking':
-      geo = new THREE.BoxGeometry(3, 0.16, 4);
-      geo.translate(0, 0.08, 0);
-      break;
-    case 'sidewalk_straight':
-    case 'sidewalk_corner':
-      geo = new THREE.BoxGeometry(1, 0.24, 1);
-      geo.translate(0, 0.12, 0);
-      break;
     case 'carwash_drain':
-      geo = new THREE.BoxGeometry(2, 0.14, 2);
-      geo.translate(0, 0.07, 0);
+      // Standardized road slab: strictly 2.0 x 0.15 x 2.0, base at y = 0
+      geo = new THREE.BoxGeometry(2.0, 0.15, 2.0);
+      geo.translate(0, 0.075, 0);
+      break;
+    case 'sidewalk_straight': {
+      // Standardized straight sidewalk: strictly 1.0 wide x 0.25 tall x 2.0 long, base at y = 0
+      geo = new THREE.BoxGeometry(1.0, 0.25, 2.0);
+      const uv = geo.attributes.uv;
+      const norm = geo.attributes.normal;
+      for (let i = 0; i < uv.count; i++) {
+        if (Math.abs(norm.getY(i)) > 0.5) {
+          uv.setY(i, uv.getY(i) * 2.0);
+        } else if (Math.abs(norm.getX(i)) > 0.5) {
+          uv.setX(i, uv.getX(i) * 2.0);
+        }
+      }
+      uv.needsUpdate = true;
+      geo.translate(0, 0.125, 0);
+      break;
+    }
+    case 'sidewalk_corner':
+      // Standardized corner sidewalk: strictly 1.0 x 0.25 x 1.0, base at y = 0
+      geo = new THREE.BoxGeometry(1.0, 0.25, 1.0);
+      geo.translate(0, 0.125, 0);
+      break;
+    case 'support_skirt':
+      // Downward-extruding unit support plinth (y in [-1, 0]) bridging sloped terrain beneath elevated foundations/roads
+      geo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
+      geo.translate(0, -0.5, 0);
       break;
     default:
-      geo = new THREE.BoxGeometry(1, 1, 1);
+      geo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
       geo.translate(0, 0.5, 0);
   }
+  geo.computeBoundingBox();
   _instancedGeoCache.set(id, geo);
   return geo;
 }
@@ -190,6 +229,21 @@ export function getInstancedGeometry(id) {
  * Returns shared material for an InstancedMesh modular block batch.
  */
 export function getInstancedMaterial(id, variant = 'default') {
+  if (id === 'support_skirt') {
+    if (variant && variant !== 'default' && variant !== 'road') {
+      const matDef = getStructureMaterial(variant);
+      if (!matDef.isGlass) {
+        return getSharedToonMaterial(`skirt_${matDef.id}`, {
+          textureType: matDef.textureType,
+          color: matDef.color
+        });
+      }
+    }
+    return getSharedToonMaterial('skirt_concrete', {
+      textureType: 'concrete',
+      color: 0x9aa3ad
+    });
+  }
   if (id.startsWith('brick_') || id === 'foundation_2x2' || id === 'pillar_05x2') {
     const matDef = getStructureMaterial(variant);
     return getSharedToonMaterial(`struct_${matDef.id}`, {
@@ -307,15 +361,15 @@ export function createBuildingMesh(typeId, variant = 'default') {
     // TOITURES, ACCÈS & OUVERTURES (NON-INSTANCED)
     // =====================================================
     case 'stairs_1x1': {
-      // 4 crisp steps ascending from front (+Z) toward back (-Z)
+      // 4 crisp steps ascending from front (+Z) toward back (-Z), strictly 1.0 x 1.0 x 1.0
       for (let i = 0; i < 4; i++) {
         const sh = (i + 1) * 0.25;
         const sz = 0.375 - i * 0.25;
         addBox(group, 1.0, sh, 0.25, 0, sh * 0.5, sz, M.wood);
       }
-      // Subtle oak side stringers
-      addBox(group, 0.08, 0.12, 1.02, -0.47, 0.16, 0, M.darkWood);
-      addBox(group, 0.08, 0.12, 1.02, 0.47, 0.16, 0, M.darkWood);
+      // Subtle oak side stringers flush inside 1.0 x 1.0 footprint
+      addBox(group, 0.06, 0.12, 1.0, -0.47, 0.16, 0, M.darkWood);
+      addBox(group, 0.06, 0.12, 1.0, 0.47, 0.16, 0, M.darkWood);
       break;
     }
 
@@ -504,6 +558,11 @@ export function createBuildingMesh(typeId, variant = 'default') {
       addBox(group, 1.84, 0.58, 0.22, 0, 0.68, -0.33, M.blueFabric);
       addBox(group, 0.2, 0.4, 0.86, -0.84, 0.52, 0, M.blueFabric);
       addBox(group, 0.2, 0.4, 0.86, 0.84, 0.52, 0, M.blueFabric);
+      for (const lx of [-0.82, 0.82]) {
+        for (const lz of [-0.34, 0.34]) {
+          addBox(group, 0.1, 0.1, 0.1, lx, 0.05, lz, M.darkWood);
+        }
+      }
       // 2 seat cushions
       addBox(group, 0.7, 0.14, 0.66, -0.38, 0.46, 0.08, M.cream);
       addBox(group, 0.7, 0.14, 0.66, 0.38, 0.46, 0.08, M.cream);
@@ -511,7 +570,7 @@ export function createBuildingMesh(typeId, variant = 'default') {
     }
 
     case 'coffee_table': {
-      addBox(group, 1.18, 0.09, 0.72, 0, 0.45, 0, M.wood);
+      addBox(group, 1.18, 0.09, 0.72, 0, 0.455, 0, M.wood);
       addBox(group, 1.0, 0.06, 0.56, 0, 0.18, 0, M.darkWood);
       for (const lx of [-0.5, 0.5]) {
         for (const lz of [-0.28, 0.28]) {
@@ -557,19 +616,19 @@ export function createBuildingMesh(typeId, variant = 'default') {
     }
 
     case 'study_desk': {
-      addBox(group, 1.38, 0.1, 0.72, 0, 0.78, 0, M.wood);
+      addBox(group, 1.38, 0.1, 0.72, 0, 0.79, 0, M.wood);
       addBox(group, 0.42, 0.74, 0.66, 0.44, 0.37, 0, M.darkWood);
       addBox(group, 0.1, 0.74, 0.66, -0.6, 0.37, 0, M.darkWood);
       // Open notebook + brass study lamp
-      addBox(group, 0.38, 0.04, 0.28, -0.1, 0.85, 0.06, M.porcelain);
-      addCyl(group, 0.09, 0.12, 0.06, 8, -0.48, 0.86, -0.18, M.brass);
-      addCyl(group, 0.03, 0.03, 0.34, 6, -0.48, 1.04, -0.18, M.brass);
+      addBox(group, 0.38, 0.04, 0.28, -0.1, 0.86, 0.06, M.porcelain);
+      addCyl(group, 0.09, 0.12, 0.06, 8, -0.48, 0.87, -0.18, M.brass);
+      addCyl(group, 0.03, 0.03, 0.34, 6, -0.48, 1.05, -0.18, M.brass);
       const shade = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.18, 8), M.warmGlow);
-      shade.position.set(-0.44, 1.2, -0.14);
+      shade.position.set(-0.44, 1.21, -0.14);
       shade.userData.noOutline = true;
       group.add(shade);
       const light = new THREE.PointLight(0xffe096, 1.1, 8, 1.6);
-      light.position.set(-0.44, 1.12, -0.1);
+      light.position.set(-0.44, 1.13, -0.1);
       group.add(light);
       group.userData.dynamicLight = light;
       break;
@@ -696,9 +755,9 @@ export function createBuildingMesh(typeId, variant = 'default') {
       addBox(group, 2.16, 0.76, 0.92, 0, 0.38, 0, M.porcelain);
       addBox(group, 2.18, 0.1, 0.94, 0, 0.78, 0, M.redFabric);
       // Chilled glass display showcase
-      const showcase = addBox(group, 2.08, 0.44, 0.74, 0, 1.04, 0.04, M.glass, false);
+      const showcase = addBox(group, 2.08, 0.44, 0.74, 0, 1.03, 0.04, M.glass, false);
       showcase.userData.noOutline = true;
-      addBox(group, 2.12, 0.06, 0.78, 0, 1.26, 0.04, M.steel);
+      addBox(group, 2.12, 0.06, 0.78, 0, 1.25, 0.04, M.steel);
       // Displayed meat cuts & sausages inside vitrine
       addBox(group, 0.44, 0.14, 0.34, -0.62, 0.9, 0.06, M.meat);
       addBox(group, 0.4, 0.16, 0.32, 0, 0.91, 0.06, M.meat);
@@ -776,17 +835,18 @@ export function createBuildingMesh(typeId, variant = 'default') {
 
     // --- MAIRIE ---
     case 'mayor_desk': {
-      // Grand official oak desk + brass trim
-      addBox(group, 2.34, 0.86, 1.04, 0, 0.43, 0.18, M.darkWood);
-      addBox(group, 2.44, 0.1, 1.14, 0, 0.9, 0.18, M.wood);
-      addBox(group, 0.9, 0.46, 0.06, 0, 0.52, 0.72, M.brass); // Official front crest plate
+      // Grand official oak desk + brass trim (centered cleanly in X/Z)
+      addBox(group, 2.34, 0.86, 1.04, 0, 0.43, 0.28, M.darkWood);
+      addBox(group, 2.44, 0.1, 1.14, 0, 0.9, 0.28, M.wood);
+      addBox(group, 0.9, 0.46, 0.06, 0, 0.52, 0.82, M.brass); // Official front crest plate
       // Ledgers & brass inkwell
-      addBox(group, 0.42, 0.09, 0.3, -0.55, 0.99, 0.18, M.redFabric);
-      addBox(group, 0.38, 0.07, 0.28, -0.5, 1.06, 0.16, M.blueFabric);
-      addCyl(group, 0.07, 0.09, 0.14, 8, 0.62, 1.02, 0.14, M.brass);
-      // Official leather mayor armchair behind desk
-      addBox(group, 0.76, 0.42, 0.68, 0, 0.34, -0.64, M.leather);
-      addBox(group, 0.76, 0.86, 0.18, 0, 0.82, -0.92, M.leather);
+      addBox(group, 0.42, 0.09, 0.3, -0.55, 0.99, 0.28, M.redFabric);
+      addBox(group, 0.38, 0.07, 0.28, -0.5, 1.06, 0.26, M.blueFabric);
+      addCyl(group, 0.07, 0.09, 0.14, 8, 0.62, 1.02, 0.24, M.brass);
+      // Official leather mayor armchair behind desk with grounded oak base
+      addBox(group, 0.76, 0.42, 0.68, 0, 0.34, -0.54, M.leather);
+      addBox(group, 0.76, 0.86, 0.18, 0, 0.82, -0.82, M.leather);
+      addBox(group, 0.64, 0.14, 0.58, 0, 0.07, -0.54, M.darkWood);
       break;
     }
 
@@ -1032,6 +1092,25 @@ export function createBuildingMesh(typeId, variant = 'default') {
 
     default:
       addBox(group, 1, 1, 1, 0, 0.5, 0, M.wood);
+  }
+
+  // Enforce exact Y = 0 bottom pivot on every handcrafted model (zero sinking or floating)
+  group.updateMatrixWorld(true);
+  const bounds = new THREE.Box3();
+  const childBox = new THREE.Box3();
+  group.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    obj.geometry.computeBoundingBox();
+    if (!obj.geometry.boundingBox) return;
+    childBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+    bounds.union(childBox);
+  });
+  if (!bounds.isEmpty() && Math.abs(bounds.min.y) > 0.0005) {
+    const dy = -bounds.min.y;
+    for (const child of group.children) {
+      child.position.y += dy;
+    }
+    group.updateMatrixWorld(true);
   }
 
   outlineGroup(group, 24);

@@ -798,12 +798,15 @@ const _sharedMaterialCache = new Map();
  * Helper to create a crisp cel-shaded MeshToonMaterial with optional procedural texture.
  */
 export function createToonMaterial(options = {}) {
-  const { textureType, color = 0xffffff, ...rest } = options;
+  const { textureType, color = 0xffffff, isGlass, opacity, ...rest } = options;
   const matOptions = {
     color,
     gradientMap: getToonGradientMap(),
     ...rest
   };
+  if (typeof opacity === 'number') {
+    matOptions.opacity = opacity;
+  }
   if (textureType) {
     matOptions.map = getProceduralTexture(textureType);
   }

@@ -86,11 +86,14 @@ export class HUD {
       // Modular 5-Tab Construction Drawer
       buildDrawer: $('build-drawer'),
       buildSelectedLabel: $('build-selected-label'),
+      buildHeightPill: $('build-height-pill'),
       buildFreePill: $('build-free-pill'),
       buildStatusChip: $('build-status-chip'),
       buildVariantsRow: $('build-variants-row'),
       buildItemsList: $('build-items-list'),
       buildTabs: $('build-tabs'),
+      btnBuildHeightUp: $('btn-build-height-up'),
+      btnBuildHeightDown: $('btn-build-height-down'),
       btnBuildSnap: $('btn-build-snap'),
       btnBuildRotate: $('btn-build-rotate'),
       btnBuildPipette: $('btn-build-pipette'),
@@ -169,6 +172,9 @@ export class HUD {
     onTap(this.el.btnHeadlights, () => this.handlers.onHeadlightsToggle());
 
     // Modular Build Mode right-side action buttons
+    onTap(this.el.btnBuildHeightUp, () => this.handlers.onHeightUp?.());
+    onTap(this.el.btnBuildHeightDown, () => this.handlers.onHeightDown?.());
+    onTap(this.el.buildHeightPill, () => this.handlers.onHeightReset?.());
     onTap(this.el.btnBuildSnap, () => this.handlers.onSnapToggle());
     onTap(this.el.btnBuildRotate, () => this.handlers.onRotateBuild());
     onTap(this.el.btnBuildPipette, () => this.handlers.onPipetteToggle?.());
@@ -538,6 +544,15 @@ export class HUD {
           ? `${activeDef.icon} ${activeDef.name}${variantName ? ` • ${variantName}` : ''}`
           : 'Construction'
       );
+      const hOff = buildingSystem.manualHeightOffset || 0;
+      if (this.el.buildHeightPill) {
+        const hasH = Math.abs(hOff) >= 0.01;
+        this.el.buildHeightPill.classList.toggle('hidden', !hasH);
+        if (hasH) {
+          const sign = hOff > 0 ? '+' : '';
+          this._setTextCached('hPill', this.el.buildHeightPill, `H ${sign}${hOff.toFixed(1)}`);
+        }
+      }
       this.el.buildFreePill?.classList.toggle('hidden', !buildingSystem.freeBuildMode);
 
       // Update variant swatches row
@@ -553,23 +568,27 @@ export class HUD {
       this.el.btnBuildPipette?.classList.toggle('active-pipette', buildingSystem.pipetteMode);
       this.el.btnBuildDemolish?.classList.toggle('active-demolish', buildingSystem.demolishMode);
 
-      // Status chip (Blue valid / Red invalid)
+      // Status chip (Cyan-green snapped / Blue valid / Red invalid)
       let statusText = buildingSystem.previewReason;
       let isOk = buildingSystem.previewValid;
+      let isSnapped = isOk && buildingSystem.subMode === 'place' && Boolean(buildingSystem.snapContact);
       if (buildingSystem.demolishMode) {
         isOk = Boolean(buildingSystem.aimedTarget);
+        isSnapped = false;
         statusText = buildingSystem.aimedTarget
           ? `Supprimer : ${buildingSystem.aimedTarget.def.name} (remboursé)`
           : 'Vise un bloc à supprimer';
       } else if (buildingSystem.pipetteMode) {
         isOk = Boolean(buildingSystem.aimedTarget);
+        isSnapped = false;
         statusText = buildingSystem.aimedTarget
           ? `Pipette : ${buildingSystem.aimedTarget.def.name}`
           : 'Vise un élément à copier';
       }
       this._setTextCached('buildStatus', this.el.buildStatusChip, statusText);
       if (this.el.buildStatusChip) {
-        this.el.buildStatusChip.classList.toggle('valid', isOk);
+        this.el.buildStatusChip.classList.toggle('valid', isOk && !isSnapped);
+        this.el.buildStatusChip.classList.toggle('snapped', isSnapped);
         this.el.buildStatusChip.classList.toggle('invalid', !isOk);
       }
 

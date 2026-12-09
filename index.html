@@ -127,6 +127,7 @@
       <div class="build-drawer-top">
         <span id="build-selected-label" class="build-selected-label">🧱 Brique 1×1×1</span>
         <div class="build-top-badges">
+          <button id="build-height-pill" class="build-height-pill hidden" type="button" title="Réinitialiser la hauteur manuelle">H +0.5</button>
           <span id="build-free-pill" class="build-free-pill hidden">Coût 0</span>
           <span id="build-status-chip" class="build-status-chip valid">Placement valide</span>
         </div>
@@ -177,6 +178,10 @@
 
       <!-- Modular Build Mode Right-Side Action Buttons -->
       <div id="build-right-actions" class="build-right-actions hidden">
+        <div class="build-height-row">
+          <button id="btn-build-height-down" class="build-side-btn height-btn" type="button" title="Descendre (-0.5)">− Hauteur</button>
+          <button id="btn-build-height-up" class="build-side-btn height-btn" type="button" title="Monter (+0.5)">+ Hauteur</button>
+        </div>
         <button id="btn-build-rotate" class="build-side-btn" type="button">↻ Pivoter 90°</button>
         <button id="btn-build-snap" class="build-side-btn active-snap" type="button">🧲 Aimant : ON</button>
         <button id="btn-build-pipette" class="build-side-btn" type="button">🧪 Pipette</button>

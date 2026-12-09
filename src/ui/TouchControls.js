@@ -272,6 +272,10 @@ export class TouchControls {
         this.callbacks.onPipetteToggle?.();
       } else if (e.code === 'KeyX') {
         this.callbacks.onDemolishToggle?.();
+      } else if (e.code === 'PageUp' || e.code === 'BracketRight') {
+        this.callbacks.onHeightUp?.();
+      } else if (e.code === 'PageDown' || e.code === 'BracketLeft') {
+        this.callbacks.onHeightDown?.();
       } else if (e.code === 'KeyL') {
         this.callbacks.onHeadlightsToggle?.();
       } else if (e.code === 'KeyV') {

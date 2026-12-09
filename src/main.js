@@ -256,11 +256,26 @@ class VoxelGuildGame {
       onSnapToggle: () => {
         this.sound.playUI();
         const snapped = this.buildingSystem.toggleGridSnap();
-        this.hud.showToast(snapped ? 'Aimant : ON (Grille intelligente)' : 'Aimant : OFF (Placement libre)');
+        this.hud.showToast(snapped ? 'Aimant : ON (Face-à-face + Grille intelligente)' : 'Aimant : OFF (Placement libre)');
       },
       onRotateBuild: () => {
         this.sound.playUI();
         this.buildingSystem.rotatePreview();
+      },
+      onHeightUp: () => {
+        this.sound.playUI();
+        const h = this.buildingSystem.adjustManualHeight(0.5);
+        this.hud.showToast(`Hauteur manuelle : ${h >= 0 ? '+' : ''}${h.toFixed(1)} u`);
+      },
+      onHeightDown: () => {
+        this.sound.playUI();
+        const h = this.buildingSystem.adjustManualHeight(-0.5);
+        this.hud.showToast(`Hauteur manuelle : ${h >= 0 ? '+' : ''}${h.toFixed(1)} u`);
+      },
+      onHeightReset: () => {
+        this.sound.playUI();
+        this.buildingSystem.resetManualHeight();
+        this.hud.showToast('Hauteur manuelle réinitialisée (0.0)');
       },
       onPipetteToggle: () => {
         this.sound.playUI();
@@ -375,6 +390,20 @@ class VoxelGuildGame {
         if (this.buildingSystem.active) {
           this.sound.playUI();
           this.buildingSystem.setDemolishMode(!this.buildingSystem.demolishMode);
+        }
+      },
+      onHeightUp: () => {
+        if (this.buildingSystem.active) {
+          this.sound.playUI();
+          const h = this.buildingSystem.adjustManualHeight(0.5);
+          this.hud.showToast(`Hauteur manuelle : ${h >= 0 ? '+' : ''}${h.toFixed(1)} u`);
+        }
+      },
+      onHeightDown: () => {
+        if (this.buildingSystem.active) {
+          this.sound.playUI();
+          const h = this.buildingSystem.adjustManualHeight(-0.5);
+          this.hud.showToast(`Hauteur manuelle : ${h >= 0 ? '+' : ''}${h.toFixed(1)} u`);
         }
       },
       onHeadlightsToggle: () => this._toggleHeadlights(),
@@ -1221,7 +1250,11 @@ class VoxelGuildGame {
     // Day/light cycle & shadows
     const nightFactor = this._updateDayCycleAndAtmosphere(dt, focusPos);
 
-    // Update Modular Building hologram, Traffic Lights, Doors, Flags, Fireplaces & Car Wash Rollers
+    // Update TPS / FPS camera first so raycast Smart Snapping & FPS vacuum nozzle world coords have zero frame lag
+    this._updateCamera(dt, focusPos, Boolean(this.player.mountedVehicle));
+    this.camera.updateMatrixWorld();
+
+    // Update Modular Building raycast Smart Snapping, Contact Frame, Traffic Lights, Doors, Flags & Car Wash Rollers
     this.buildingSystem.update(
       this.player,
       this.chunkManager,
@@ -1233,12 +1266,9 @@ class VoxelGuildGame {
         this.sound.playCraft();
         this._spawnParticles(washPos, 0x7dd3fc, 22);
         this.hud.showToast(`🚿 ${veh.name} lavé et brillant ! ✨`, 'success');
-      }
+      },
+      this.camera
     );
-
-    // Update TPS / FPS camera first so FPS nozzle tip world coordinates are exact for vacuum suction
-    this._updateCamera(dt, focusPos, Boolean(this.player.mountedVehicle));
-    this.camera.updateMatrixWorld();
 
     // Update collectible drops, vacuum vortex physics & particles
     this._updateDropsAndVacuum(dt);
